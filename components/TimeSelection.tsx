@@ -1,268 +1,131 @@
 import React, { useState } from 'react';
-import { Timer, Play, Settings2, Calendar, Droplets, Trash2, PlusCircle, Map } from 'lucide-react';
-import { UnitSystem, AidStation } from '../types';
-import { getUnitLabel } from '../utils/unitUtils';
+import { Play, Droplets, Trash2, Plus, ArrowLeft, Timer } from 'lucide-react';
+import { AidStation, RaceConfiguration, UnitSystem } from '../types';
+import { KM_TO_MILES, formatPace } from '../utils/unitUtils';
+import { formatDuration } from '../utils/geoUtils';
 
-interface TimeSelectionProps {
-  onConfirm: (totalSeconds: number, sectorSize: number, units: UnitSystem, date: string, aidStations: AidStation[]) => void;
+interface Props {
+  onConfirm: (seconds: number, sectorSize: number, units: UnitSystem, date: string, stations: AidStation[]) => void;
   defaultDistanceKm: number;
+  initialConfig?: RaceConfiguration;
+  busy?: boolean;
+  error?: string;
+  onBack: () => void;
 }
 
-const SECTOR_OPTIONS_METRIC = [
-  { label: '100m', value: 100 },
-  { label: '250m', value: 250 },
-  { label: '500m', value: 500 },
-  { label: '1 km', value: 1000 },
-  { label: '2 km', value: 2000 },
-  { label: '5 km', value: 5000 },
-];
+const TimeSelection: React.FC<Props> = ({ onConfirm, defaultDistanceKm, initialConfig, busy, error, onBack }) => {
+  const initialTime = initialConfig?.totalSeconds ?? Math.round(defaultDistanceKm * 360);
+  const [hours, setHours] = useState(String(Math.floor(initialTime / 3600)));
+  const [minutes, setMinutes] = useState(String(Math.floor(initialTime % 3600 / 60)));
+  const [seconds, setSeconds] = useState(String(initialTime % 60));
+  const [units, setUnits] = useState<UnitSystem>(initialConfig?.units ?? 'metric');
+  const [sectorSize, setSectorSize] = useState(initialConfig?.sectorSize ?? 500);
+  const [date, setDate] = useState(initialConfig?.date ?? '');
+  const [stations, setStations] = useState<AidStation[]>(initialConfig?.aidStations ?? []);
+  const [distance, setDistance] = useState('');
+  const [stop, setStop] = useState('30');
+  const [validation, setValidation] = useState('');
+  const total = Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds);
+  const stopped = stations.reduce((sum, station) => sum + station.penaltySeconds, 0);
+  const displayDistance = defaultDistanceKm * (units === 'metric' ? 1 : KM_TO_MILES);
+  const unit = units === 'metric' ? 'km' : 'mi';
+  const options = units === 'metric' ? [100, 250, 500, 1000, 2000, 5000] : [0.1, 0.25, 0.5, 1, 2, 3].map(value => value * 1000 / KM_TO_MILES);
 
-// Values in meters for calculation
-const SECTOR_OPTIONS_IMPERIAL = [
-  { label: '0.1 mi', value: 160.934 },
-  { label: '0.25 mi', value: 402.336 },
-  { label: '0.5 mi', value: 804.672 },
-  { label: '1 mi', value: 1609.34 },
-  { label: '2 mi', value: 3218.69 },
-  { label: '3 mi', value: 4828.03 },
-];
-
-const TimeSelection: React.FC<TimeSelectionProps> = ({ onConfirm, defaultDistanceKm }) => {
-  const [hours, setHours] = useState('0');
-  const [minutes, setMinutes] = useState('00');
-  const [seconds, setSeconds] = useState('00');
-  const [units, setUnits] = useState<UnitSystem>('metric');
-  const [sectorSize, setSectorSize] = useState<number>(500);
-  const [raceDate, setRaceDate] = useState<string>('');
-  
-  // Aid Stations
-  const [aidStations, setAidStations] = useState<AidStation[]>([]);
-  const [newAidDist, setNewAidDist] = useState<string>('');
-  const [newAidPenalty, setNewAidPenalty] = useState<string>('30'); // default 30s
-
-  const handleAddAidStation = () => {
-      const dist = parseFloat(newAidDist);
-      const penalty = parseInt(newAidPenalty);
-      
-      if (isNaN(dist) || isNaN(penalty)) return;
-
-      const maxDist = units === 'metric' ? defaultDistanceKm : defaultDistanceKm * 0.621371;
-      if (dist > maxDist || dist < 0) return;
-
-      const newStation: AidStation = {
-          id: Date.now().toString(),
-          distanceFromStart: dist,
-          penaltySeconds: penalty
-      };
-      
-      setAidStations([...aidStations, newStation].sort((a,b) => a.distanceFromStart - b.distanceFromStart));
-      setNewAidDist('');
+  const changeUnits = (next: UnitSystem) => {
+    if (next === units) return;
+    const factor = next === 'imperial' ? KM_TO_MILES : 1 / KM_TO_MILES;
+    setStations(stations.map(station => ({ ...station, distanceFromStart: station.distanceFromStart * factor })));
+    if (distance) setDistance(String(Number(distance) * factor));
+    setUnits(next);
+    setSectorSize(next === 'metric' ? 500 : 1000 / KM_TO_MILES);
   };
 
-  const removeAidStation = (id: string) => {
-      setAidStations(aidStations.filter(s => s.id !== id));
+  const addStation = () => {
+    const position = Number(distance);
+    const penalty = Number(stop);
+    if (!distance.trim() || !stop.trim() || !Number.isFinite(position) || position < 0 || position > displayDistance ||
+        !Number.isInteger(penalty) || penalty < 0) {
+      setValidation(`Enter a distance between 0 and ${displayDistance.toFixed(2)} ${unit} and a non-negative whole number of seconds.`);
+      return;
+    }
+    setStations([...stations, { id: crypto.randomUUID(), distanceFromStart: position, penaltySeconds: penalty }]
+      .sort((first, second) => first.distanceFromStart - second.distanceFromStart));
+    setDistance('');
+    setValidation('');
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const h = parseInt(hours) || 0;
-    const m = parseInt(minutes) || 0;
-    const s = parseInt(seconds) || 0;
-    
-    if (h === 0 && m === 0 && s === 0) return;
-
-    const totalSec = (h * 3600) + (m * 60) + s;
-    onConfirm(totalSec, sectorSize, units, raceDate, aidStations);
+  const submit = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (![hours, minutes, seconds].every(value => value.trim() && Number.isInteger(Number(value))) ||
+        Number(hours) < 0 || Number(hours) > 999 || Number(minutes) < 0 || Number(minutes) > 59 ||
+        Number(seconds) < 0 || Number(seconds) > 59 || total <= stopped) {
+      setValidation('Target time must be valid and greater than all planned stops.');
+      return;
+    }
+    setValidation('');
+    onConfirm(total, sectorSize, units, date, stations);
   };
 
-  const displayDist = units === 'metric' ? defaultDistanceKm : defaultDistanceKm * 0.621371;
-  const unitLabel = getUnitLabel('dist', units);
+  const timeFields = [
+    { label: 'Hours', value: hours, setter: setHours, max: 999 },
+    { label: 'Minutes', value: minutes, setter: setMinutes, max: 59 },
+    { label: 'Seconds', value: seconds, setter: setSeconds, max: 59 },
+  ];
 
   return (
-    <div className="max-w-4xl mx-auto mt-12 p-8 bg-slate-800 rounded-2xl border border-slate-700 shadow-xl animate-fade-in">
-      <div className="flex flex-col items-center mb-8">
-        <div className="p-3 bg-blue-600/20 rounded-full mb-4">
-          <Settings2 className="w-8 h-8 text-blue-400" />
-        </div>
-        <h2 className="text-3xl font-bold text-white">Race Configuration</h2>
-        <p className="text-slate-400 mt-2">
-          Setup plan for {displayDist.toFixed(2)} {unitLabel}
-        </p>
-      </div>
-
-      <form onSubmit={handleSubmit} className="space-y-8">
-        
-        {/* Top Row: Unit, Date */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {/* Unit Toggle */}
-            <div className="bg-slate-900/50 p-6 rounded-xl border border-slate-700/50 flex flex-col justify-between">
-                <label className="text-sm font-semibold text-slate-300 uppercase tracking-wider mb-4">Measurement Units</label>
-                <div className="flex bg-slate-800 p-1 rounded-lg">
-                    <button
-                        type="button"
-                        onClick={() => { setUnits('metric'); setSectorSize(500); }}
-                        className={`flex-1 py-2 rounded-md text-sm font-bold transition-all ${units === 'metric' ? 'bg-blue-600 text-white shadow' : 'text-slate-400 hover:text-white'}`}
-                    >
-                        Metric (km/m)
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => { setUnits('imperial'); setSectorSize(1609.34); }}
-                        className={`flex-1 py-2 rounded-md text-sm font-bold transition-all ${units === 'imperial' ? 'bg-blue-600 text-white shadow' : 'text-slate-400 hover:text-white'}`}
-                    >
-                        Imperial (mi/ft)
-                    </button>
-                </div>
-            </div>
-
-            {/* Date Selection */}
-            <div className="bg-slate-900/50 p-6 rounded-xl border border-slate-700/50 flex flex-col justify-between">
-                <div className="flex items-center gap-2 mb-4">
-                    <Calendar className="w-4 h-4 text-blue-400" />
-                    <label className="text-sm font-semibold text-slate-300 uppercase tracking-wider">Race Date</label>
-                </div>
-                <input 
-                    type="date" 
-                    value={raceDate}
-                    onChange={(e) => setRaceDate(e.target.value)}
-                    className="w-full bg-slate-800 border border-slate-600 rounded-lg p-3 text-white focus:ring-2 focus:ring-blue-500 outline-none"
-                />
-                <p className="text-xs text-slate-500 mt-2">Used for weather forecast conditions.</p>
-            </div>
-        </div>
-
-        {/* Time Input */}
-        <div className="bg-slate-900/50 p-6 rounded-xl border border-slate-700/50">
-          <div className="flex items-center gap-2 mb-4">
-            <Timer className="w-4 h-4 text-blue-400" />
-            <label className="text-sm font-semibold text-slate-300 uppercase tracking-wider">Target Time</label>
-          </div>
-          
-          <div className="flex items-end justify-center gap-2">
-            <div className="flex flex-col items-center">
-              <label className="text-xs text-slate-500 mb-1">Hours</label>
-              <input 
-                type="number" 
-                min="0" max="99" 
-                value={hours} 
-                onChange={(e) => setHours(e.target.value)}
-                className="w-24 h-20 bg-slate-800 border border-slate-600 rounded-lg text-4xl font-mono text-center text-white focus:ring-2 focus:ring-blue-500 outline-none"
-              />
-            </div>
-            <span className="text-4xl text-slate-600 pb-4">:</span>
-            <div className="flex flex-col items-center">
-              <label className="text-xs text-slate-500 mb-1">Mins</label>
-              <input 
-                type="number" 
-                min="0" max="59" 
-                value={minutes} 
-                onChange={(e) => setMinutes(e.target.value)}
-                className="w-24 h-20 bg-slate-800 border border-slate-600 rounded-lg text-4xl font-mono text-center text-white focus:ring-2 focus:ring-blue-500 outline-none"
-              />
-            </div>
-            <span className="text-4xl text-slate-600 pb-4">:</span>
-            <div className="flex flex-col items-center">
-              <label className="text-xs text-slate-500 mb-1">Secs</label>
-              <input 
-                type="number" 
-                min="0" max="59" 
-                value={seconds} 
-                onChange={(e) => setSeconds(e.target.value)}
-                className="w-24 h-20 bg-slate-800 border border-slate-600 rounded-lg text-4xl font-mono text-center text-white focus:ring-2 focus:ring-blue-500 outline-none"
-              />
+    <section className="config-page max-w-3xl mx-auto py-6">
+      <button type="button" className="quiet-button mb-8" onClick={onBack} disabled={busy}><ArrowLeft size={16} /> Back</button>
+      <p className="eyebrow">02 / Race settings</p>
+      <h2 className="text-3xl font-semibold mt-2 mb-2">Set your finish line.</h2>
+      <p className="text-slate-400 mb-8">{displayDistance.toFixed(2)} {unit}</p>
+      <form onSubmit={submit} className="space-y-7">
+        <fieldset disabled={busy} className="space-y-7 min-w-0">
+          <div className="grid sm:grid-cols-2 gap-6">
+            <div><label className="field-label">Units</label><div className="segmented">
+              {(['metric', 'imperial'] as const).map(value => <button key={value} type="button" aria-pressed={units === value} onClick={() => changeUnits(value)}>{value === 'metric' ? 'km / m' : 'mi / ft'}</button>)}
+            </div></div>
+            <div><label className="field-label" htmlFor="race-date">Race date <span className="text-slate-500">(optional)</span></label>
+              <input id="race-date" type="date" value={date} onChange={event => setDate(event.target.value)} />
             </div>
           </div>
-        </div>
-
-        {/* Aid Stations */}
-        <div className="bg-slate-900/50 p-6 rounded-xl border border-slate-700/50">
-             <div className="flex items-center gap-2 mb-4">
-                <Droplets className="w-4 h-4 text-blue-400" />
-                <label className="text-sm font-semibold text-slate-300 uppercase tracking-wider">Aid Stations & Stops</label>
+          <div className="border-y border-slate-700 py-6">
+            <h3 className="field-label flex items-center gap-2"><Timer size={16} /> Target finish time</h3>
+            <div className="grid grid-cols-3 gap-3 max-w-md">
+              {timeFields.map(field => <label key={field.label} className="text-sm text-slate-400">{field.label}
+                <input aria-label={field.label} type="number" min="0" max={field.max} step="1" required value={field.value}
+                  onChange={event => field.setter(event.target.value)} className="time-input mt-2" />
+              </label>)}
             </div>
-            
-            <div className="flex gap-4 mb-4">
-                <div className="flex-1">
-                    <label className="text-xs text-slate-500 mb-1">Distance ({unitLabel})</label>
-                    <input 
-                        type="number" 
-                        step="0.1"
-                        value={newAidDist}
-                        onChange={(e) => setNewAidDist(e.target.value)}
-                        placeholder="e.g. 10.5"
-                        className="w-full bg-slate-800 border border-slate-600 rounded-lg p-2 text-white"
-                    />
-                </div>
-                <div className="flex-1">
-                    <label className="text-xs text-slate-500 mb-1">Stop Time (sec)</label>
-                    <input 
-                        type="number" 
-                        value={newAidPenalty}
-                        onChange={(e) => setNewAidPenalty(e.target.value)}
-                        className="w-full bg-slate-800 border border-slate-600 rounded-lg p-2 text-white"
-                    />
-                </div>
-                <div className="flex items-end">
-                    <button 
-                        type="button" 
-                        onClick={handleAddAidStation}
-                        className="bg-blue-600 hover:bg-blue-500 p-2 rounded-lg text-white transition-colors"
-                    >
-                        <PlusCircle className="w-6 h-6" />
-                    </button>
-                </div>
+            <div className="flex flex-wrap gap-x-6 gap-y-2 text-sm text-slate-400 mt-4">
+              <span>Moving: <strong className="text-white">{formatDuration(Math.max(0, total - stopped))}</strong></span>
+              <span>Stops: <strong className="text-white">{formatDuration(stopped)}</strong></span>
+              <span>Moving average: <strong className="text-emerald-400">{total > stopped ? formatPace((total - stopped) / defaultDistanceKm, units) : '--'}</strong></span>
             </div>
-
-            {aidStations.length > 0 && (
-                <div className="grid grid-cols-2 md:grid-cols-3 gap-2 mt-4">
-                    {aidStations.map(station => (
-                        <div key={station.id} className="bg-slate-800 px-3 py-2 rounded border border-slate-600 flex justify-between items-center">
-                            <div>
-                                <span className="font-bold text-white mr-1">{station.distanceFromStart} {unitLabel}</span>
-                                <span className="text-slate-400 text-xs">({station.penaltySeconds}s)</span>
-                            </div>
-                            <button type="button" onClick={() => removeAidStation(station.id)} className="text-slate-500 hover:text-red-400">
-                                <Trash2 className="w-4 h-4" />
-                            </button>
-                        </div>
-                    ))}
-                </div>
-            )}
-        </div>
-
-        {/* Sector Size Input */}
-        <div className="bg-slate-900/50 p-6 rounded-xl border border-slate-700/50">
-          <div className="flex items-center gap-2 mb-4">
-            <Map className="w-4 h-4 text-orange-400" />
-            <label className="text-sm font-semibold text-slate-300 uppercase tracking-wider">Sector Split Size</label>
           </div>
-          <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
-            {(units === 'metric' ? SECTOR_OPTIONS_METRIC : SECTOR_OPTIONS_IMPERIAL).map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                onClick={() => setSectorSize(opt.value)}
-                className={`py-3 px-2 rounded-lg text-sm font-bold transition-all ${
-                  Math.abs(sectorSize - opt.value) < 1 
-                    ? 'bg-blue-600 text-white shadow-lg shadow-blue-900/40 ring-2 ring-blue-400 ring-offset-2 ring-offset-slate-900' 
-                    : 'bg-slate-800 text-slate-400 hover:bg-slate-700 hover:text-white'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
+          <div>
+            <h3 className="field-label flex items-center gap-2"><Droplets size={16} /> Aid stations</h3>
+            <div className="grid grid-cols-[1fr_1fr_auto] items-end gap-3">
+              <label className="text-sm text-slate-400" htmlFor="aid-distance">Distance ({unit})<input id="aid-distance" type="number" step="any" value={distance} onChange={event => setDistance(event.target.value)} min="0" max={displayDistance} className="mt-2" /></label>
+              <label className="text-sm text-slate-400" htmlFor="aid-stop">Stop (seconds)<input id="aid-stop" type="number" step="1" value={stop} onChange={event => setStop(event.target.value)} min="0" className="mt-2" /></label>
+              <button type="button" className="icon-button" aria-label="Add aid station" title="Add aid station" onClick={addStation}><Plus size={20} /></button>
+            </div>
+            <ul className="divide-y divide-slate-700 mt-4">
+              {stations.map(station => <li key={station.id} className="flex items-center justify-between py-2 text-sm">
+                <span>{station.distanceFromStart.toFixed(2)} {unit} <span className="text-slate-400 ml-4">{formatDuration(station.penaltySeconds)} stop</span></span>
+                <button type="button" className="icon-button" title="Remove aid station" aria-label={`Remove station at ${station.distanceFromStart.toFixed(2)} ${unit}`} onClick={() => setStations(stations.filter(item => item.id !== station.id))}><Trash2 size={16} /></button>
+              </li>)}
+            </ul>
           </div>
-        </div>
-
-        <button 
-          type="submit"
-          className="w-full flex items-center justify-center py-5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-lg font-bold rounded-xl transition-all transform hover:scale-[1.01] shadow-xl shadow-blue-900/20"
-        >
-          <Play className="w-6 h-6 mr-2" fill="currentColor" />
-          Generate Race Plan
-        </button>
+          <div><label className="field-label" htmlFor="sector-size">Sector length</label>
+            <select id="sector-size" value={sectorSize} onChange={event => setSectorSize(Number(event.target.value))}>
+              {options.map(value => <option key={value} value={value}>{units === 'metric' ? (value >= 1000 ? `${value / 1000} km` : `${value} m`) : `${Number((value * KM_TO_MILES / 1000).toFixed(2))} mi`}</option>)}
+            </select>
+          </div>
+        </fieldset>
+        {(validation || error) && <p role="alert" className="error-message">{validation || error}</p>}
+        <button type="submit" disabled={busy} className="primary-button w-full"><Play size={18} /> {busy ? 'Building plan...' : 'Generate race plan'}</button>
       </form>
-    </div>
+    </section>
   );
 };
 

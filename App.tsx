@@ -1,375 +1,176 @@
-
-import React, { useState, useCallback } from 'react';
-import { Activity, Mountain, TrendingUp, RefreshCw, AlertCircle, Map as MapIcon, Zap, CloudSun, Layers, Flag } from 'lucide-react';
+import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { Activity, ArrowLeft, ArrowRight, CloudSun, Download, FolderOpen, Layers, Map as MapIcon, Mountain, RotateCcw, Settings2, Trash2 } from 'lucide-react';
 import FileUpload from './components/FileUpload';
 import TimeSelection from './components/TimeSelection';
-import SectorList from './components/SectorList';
 import RouteInsights from './components/RouteInsights';
-import { ElevationProfile, PaceStrategyChart, GradientDistributionChart, PaceVarianceChart, TimeBankChart } from './components/Charts';
-import MapVisualizer from './components/MapVisualizer';
-import { parseGPXRaw, generateSectors, calculateRacePlan, formatDuration } from './utils/geoUtils';
+import { calculateRacePlan, formatDuration, generateSectors, parseGPXRaw } from './utils/geoUtils';
 import { formatDistance, formatElevation, formatPace } from './utils/unitUtils';
-import { fetchRaceWeather, getWeatherDescription, getWeatherIcon } from './services/weatherService';
-import { AnalysisResult, AnalysisStatus, GPXPoint, TrackStats, UnitSystem, AidStation, MapMetric, SmoothingLevel } from './types';
+import { clearSavedRace, decodeSavedRace, downloadText, MAX_FILE_BYTES, readSavedRace, SavedRace, saveRace } from './utils/planStorage';
+import { fetchRaceWeather, getWeatherDescription } from './services/weatherService';
+import { AidStation, AnalysisResult, AnalysisStatus, MapMetric, RaceConfiguration, SmoothingLevel, UnitSystem } from './types';
+
+const MapVisualizer = lazy(() => import('./components/MapVisualizer'));
+const SectorList = lazy(() => import('./components/SectorList'));
+const ElevationProfile = lazy(() => import('./components/Charts').then(module => ({ default: module.ElevationProfile })));
+const PaceStrategyChart = lazy(() => import('./components/Charts').then(module => ({ default: module.PaceStrategyChart })));
+const GradientDistributionChart = lazy(() => import('./components/Charts').then(module => ({ default: module.GradientDistributionChart })));
+const PaceVarianceChart = lazy(() => import('./components/Charts').then(module => ({ default: module.PaceVarianceChart })));
+const TimeBankChart = lazy(() => import('./components/Charts').then(module => ({ default: module.TimeBankChart })));
 
 const App: React.FC = () => {
-  const [status, setStatus] = useState<AnalysisStatus>(AnalysisStatus.IDLE);
-  
-  // Store raw parsed data separately so we can re-generate sectors if needed
-  const [rawPoints, setRawPoints] = useState<GPXPoint[]>([]);
-  const [stats, setStats] = useState<TrackStats | null>(null);
-
+  const [status, setStatus] = useState(AnalysisStatus.IDLE);
   const [data, setData] = useState<AnalysisResult | null>(null);
-  const [errorMsg, setErrorMsg] = useState<string>('');
-
-  // Visualization State
+  const [source, setSource] = useState({ name: '', gpx: '' });
+  const [config, setConfig] = useState<RaceConfiguration>();
+  const [saved, setSaved] = useState(readSavedRace);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [view, setView] = useState('route');
   const [hoveredDist, setHoveredDist] = useState<number | null>(null);
   const [mapMetric, setMapMetric] = useState<MapMetric>('gradient');
   const [smoothing, setSmoothing] = useState<SmoothingLevel>('raw');
+  const generation = useRef(0);
+  const backupInput = useRef<HTMLInputElement>(null);
+  const busy = status === AnalysisStatus.PARSING || status === AnalysisStatus.ANALYZING;
+  useEffect(() => { window.scrollTo({ top: 0, behavior: 'instant' }); }, [status]);
 
-  // Step 1: Handle File
-  const handleFileSelect = useCallback(async (file: File) => {
-    setStatus(AnalysisStatus.PARSING);
-    setErrorMsg('');
-    
+  const handleFileSelect = async (file: File) => {
+    const request = ++generation.current;
+    setError(''); setNotice(''); setStatus(AnalysisStatus.PARSING);
     try {
-      const text = await file.text();
-      // Only parse raw data first
-      const { points, stats } = await parseGPXRaw(text);
-      setRawPoints(points);
-      setStats(stats);
-      
-      // Temporary state to show we have file but need config
-      setData({ rawPoints: points, stats, sectors: [], units: 'metric' }); 
-      
+      if (file.size > MAX_FILE_BYTES) throw new Error('GPX files must be smaller than 20 MB.');
+      const gpx = await file.text();
+      const parsed = await parseGPXRaw(gpx);
+      if (request !== generation.current) return;
+      setSource({ name: file.name, gpx });
+      setData({ rawPoints: parsed.points, stats: parsed.stats, sectors: [], units: 'metric' });
+      setConfig(undefined); setHoveredDist(null); setView('route');
       setStatus(AnalysisStatus.TIME_SELECTION);
-    } catch (err) {
-      console.error(err);
-      setErrorMsg("Failed to parse GPX file. Please ensure it is a valid format.");
-      setStatus(AnalysisStatus.ERROR);
+    } catch (reason) {
+      if (request !== generation.current) return;
+      setError(reason instanceof Error ? reason.message : 'Could not read the GPX.');
+      setStatus(AnalysisStatus.IDLE);
     }
-  }, []);
+  };
 
-  // Step 2: Handle Configuration (Time & Size) & Calculation
-  const handleConfigConfirm = async (
-    totalSeconds: number, 
-    sectorSize: number, 
-    units: UnitSystem,
-    date: string,
-    aidStations: AidStation[]
-  ) => {
-    if (!rawPoints.length || !stats) return;
-
-    setStatus(AnalysisStatus.ANALYZING_AI); // Keep status name for loading state, though AI is gone
-    
-    // 1. Generate Sectors based on selected size
-    const sectors = generateSectors(rawPoints, sectorSize);
-
-    // 2. Calculate Plan
-    const plannedSectors = calculateRacePlan(sectors, totalSeconds, aidStations, units);
-    
-    // 3. Fetch Weather if date provided
-    let weatherData = undefined;
-    if (date && rawPoints.length > 0) {
-        // Use start point
-        weatherData = await fetchRaceWeather(rawPoints[0].lat, rawPoints[0].lon, date);
+  const buildPlan = async (base: AnalysisResult, next: RaceConfiguration, original: typeof source) => {
+    const request = ++generation.current;
+    setStatus(AnalysisStatus.ANALYZING); setError(''); setNotice('');
+    try {
+      const sectors = generateSectors(base.rawPoints, next.sectorSize);
+      const plan = calculateRacePlan(sectors, next.totalSeconds, next.aidStations, next.units);
+      const weather = next.date ? await fetchRaceWeather(base.rawPoints[0].lat, base.rawPoints[0].lon, next.date) : undefined;
+      if (request !== generation.current) return;
+      setData({ ...base, sectors, plan, targetTimeSeconds: next.totalSeconds, units: next.units,
+        weather, aidStations: next.aidStations, raceDate: next.date, sectorSize: next.sectorSize });
+      setConfig(next); setHoveredDist(null);
+      const backup: SavedRace = { version: 1, ...original, config: next };
+      const stored = saveRace(backup);
+      if (stored) setSaved(backup);
+      setNotice(stored ? 'Saved on this device' : 'Device storage unavailable. Export a plan file to keep this race.');
+      setStatus(AnalysisStatus.COMPLETE);
+    } catch (reason) {
+      if (request !== generation.current) return;
+      setError(reason instanceof Error ? reason.message : 'Could not build the plan.');
+      setStatus(AnalysisStatus.TIME_SELECTION);
     }
+  };
 
-    const finalData: AnalysisResult = { 
-        rawPoints, 
-        stats, 
-        sectors, 
-        plan: plannedSectors, 
-        targetTimeSeconds: totalSeconds,
-        units,
-        weather: weatherData,
-        aidStations
-    };
-    
-    setData(finalData);
-    setStatus(AnalysisStatus.COMPLETE);
+  const restore = async (backup: SavedRace) => {
+    const request = ++generation.current;
+    setStatus(AnalysisStatus.PARSING); setError('');
+    try {
+      const parsed = await parseGPXRaw(backup.gpx);
+      if (request !== generation.current) return;
+      setSource({ name: backup.name, gpx: backup.gpx }); setView('route');
+      const base = { rawPoints: parsed.points, stats: parsed.stats, sectors: [], units: backup.config.units };
+      setData(base); setConfig(backup.config);
+      await buildPlan(base, backup.config, { name: backup.name, gpx: backup.gpx });
+    } catch (reason) {
+      if (request !== generation.current) return;
+      setError(reason instanceof Error ? reason.message : 'Could not restore this plan.');
+      setStatus(AnalysisStatus.IDLE);
+    }
   };
 
   const reset = () => {
-    setData(null);
-    setRawPoints([]);
-    setStats(null);
-    setStatus(AnalysisStatus.IDLE);
-    setErrorMsg('');
+    ++generation.current;
+    setData(null); setSource({ name: '', gpx: '' }); setConfig(undefined);
+    setError(''); setNotice(''); setHoveredDist(null); setView('route'); setStatus(AnalysisStatus.IDLE);
   };
-
-  const getAvgPaceSeconds = () => {
-    if (!data || !data.targetTimeSeconds) return 0;
-    return data.targetTimeSeconds / (data.stats.totalDistance / 1000);
+  const confirm = (totalSeconds: number, sectorSize: number, units: UnitSystem, date: string, aidStations: AidStation[]) => {
+    if (data) void buildPlan(data, { totalSeconds, sectorSize, units, date, aidStations }, source);
   };
+  const stopped = data?.plan?.reduce((sum, sector) => sum + (sector.stopDurationSeconds ?? 0), 0) ?? 0;
+  const elapsedPace = data?.targetTimeSeconds ? data.targetTimeSeconds / (data.stats.totalDistance / 1000) : 0;
+  const movingPace = data?.targetTimeSeconds ? (data.targetTimeSeconds - stopped) / (data.stats.totalDistance / 1000) : 0;
+  const configuring = data && (status === AnalysisStatus.TIME_SELECTION || status === AnalysisStatus.ANALYZING);
 
   return (
-    <div className="min-h-screen pb-20 bg-[#0f172a] text-slate-100 font-sans">
-      {/* Header */}
-      <header className="bg-slate-900 border-b border-slate-800 sticky top-0 z-50 backdrop-blur-md bg-opacity-90">
-        <div className="w-full px-6 h-16 flex items-center justify-between">
-          <div className="flex items-center space-x-3">
-            <div className="bg-gradient-to-tr from-blue-600 to-indigo-600 p-2 rounded-lg shadow-lg shadow-blue-900/50">
-              <Activity className="text-white w-5 h-5" />
-            </div>
-            <h1 className="text-xl font-bold tracking-tight text-white">
-              Race Planner Pro
-            </h1>
+    <div className="app-shell">
+      <header className="app-header"><div className="app-header-inner">
+        <div className="flex items-center gap-3 min-w-0"><Activity size={25} className="text-emerald-300 shrink-0" /><h1 className="text-lg font-semibold">Race Planner</h1><span className="hidden sm:inline text-xs text-slate-500 border-l border-slate-700 pl-3">Course & pacing studio</span></div>
+        {data && <button className="quiet-button" onClick={reset} disabled={busy}><RotateCcw size={15} /><span>New race</span></button>}
+      </div></header>
+      <main className="app-main">
+        {error && !configuring && <p role="alert" className="error-message mb-5">{error}</p>}
+        {!data && <section className="max-w-2xl mx-auto py-6 sm:py-12">
+          <p className="eyebrow mb-3">01 / Select a course</p>
+          <h2 className="text-3xl font-semibold mb-8">Race Planner</h2>
+          <FileUpload onFileSelect={handleFileSelect} isProcessing={busy} />
+          <div className="flex flex-wrap gap-3 mt-6">
+            <button type="button" className="quiet-button" onClick={() => backupInput.current?.click()} disabled={busy}><FolderOpen size={16} /> Open plan</button>
+            {saved && <><button type="button" className="quiet-button" disabled={busy} onClick={() => void restore(saved)}><ArrowRight size={16} /> Resume last plan</button>
+              <button type="button" className="icon-button" title="Forget saved plan" aria-label="Forget saved plan" disabled={busy} onClick={() => { clearSavedRace(); setSaved(null); }}><Trash2 size={16} /></button></>}
           </div>
-          {data && status !== AnalysisStatus.TIME_SELECTION && (
-            <button 
-              onClick={reset}
-              className="flex items-center space-x-2 text-sm text-slate-400 hover:text-white transition-colors bg-slate-800 hover:bg-slate-700 px-4 py-2 rounded-full border border-slate-700 hover:border-slate-500"
-            >
-              <RefreshCw className="w-3 h-3" />
-              <span>New Race</span>
-            </button>
-          )}
-        </div>
-      </header>
-
-      <main className="w-full px-6 mt-8 animate-fade-in">
-        
-        {/* Error State */}
-        {status === AnalysisStatus.ERROR && (
-          <div className="mb-6 p-4 max-w-4xl mx-auto bg-red-900/20 border border-red-800 rounded-lg flex items-center space-x-3 text-red-200">
-            <AlertCircle className="w-5 h-5 flex-shrink-0" />
-            <p>{errorMsg}</p>
+        </section>}
+        <input ref={backupInput} type="file" accept=".json" aria-label="Open race plan file" className="sr-only" onChange={async event => {
+          const file = event.target.files?.[0]; event.target.value = '';
+          if (!file) return;
+          try { if (file.size > MAX_FILE_BYTES * 2) throw new Error('Plan file is too large.'); await restore(decodeSavedRace(await file.text())); }
+          catch (reason) { setError(reason instanceof Error ? reason.message : 'Invalid plan file.'); }
+        }} />
+        {configuring && <TimeSelection defaultDistanceKm={data.stats.totalDistance / 1000} initialConfig={config} busy={busy} error={error} onConfirm={confirm}
+          onBack={() => { setError(''); if (data.plan) setStatus(AnalysisStatus.COMPLETE); else reset(); }} />}
+        {data?.plan && status === AnalysisStatus.COMPLETE && <Suspense fallback={<p role="status" className="py-10 text-slate-400">Loading workspace...</p>}><>
+          <div className="flex flex-wrap justify-between items-end gap-5 mb-6">
+            <div className="min-w-0"><p className="eyebrow mb-2">03 / Race workspace</p><h2 className="text-2xl font-semibold">{data.stats.name || source.name}</h2><p role="status" className="text-xs text-slate-400 mt-2">{notice}</p></div>
+            <div className="flex gap-2"><button className="quiet-button" onClick={() => { setError(''); setStatus(AnalysisStatus.TIME_SELECTION); }}><Settings2 size={16} /> Edit plan</button>
+              <button className="quiet-button" onClick={() => config && downloadText('race-plan.json', JSON.stringify({ version: 1, ...source, config }), 'application/json')}><Download size={16} /> Plan file</button></div>
           </div>
-        )}
-
-        {/* 1. Upload State */}
-        {!data && (
-          <div className="flex flex-col items-center justify-center min-h-[80vh]">
-            <div className="text-center mb-10 px-4">
-              <h2 className="text-5xl md:text-7xl font-extrabold text-white mb-6 tracking-tight bg-clip-text text-transparent bg-gradient-to-r from-white to-slate-400">
-                Plan Your Race.
-              </h2>
-              <p className="text-xl text-slate-400 max-w-2xl mx-auto leading-relaxed">
-                Advanced terrain analysis and pacing strategies for endurance athletes.
-              </p>
+          <section aria-label="Race summary" className="summary-strip">
+            <div><p className="eyebrow">Distance</p><div className="summary-value">{formatDistance(data.stats.totalDistance, data.units)} <small>{data.units === 'metric' ? 'km' : 'mi'}</small></div></div>
+            <div><p className="eyebrow">Finish target</p><div className="summary-value">{formatDuration(data.targetTimeSeconds ?? 0)}</div><p className="text-xs text-slate-400 mt-2">{formatDuration(stopped)} stopped</p></div>
+            <div><p className="eyebrow">Ascent / descent</p><div className="summary-value text-orange-300">+{formatElevation(data.stats.totalElevationGain, data.units)} <small>{data.units === 'metric' ? 'm' : 'ft'}</small></div><p className="text-xs text-slate-400 mt-2">-{formatElevation(data.stats.totalElevationLoss, data.units)} {data.units === 'metric' ? 'm' : 'ft'}</p></div>
+            <div><p className="eyebrow">Moving pace</p><div className="summary-value text-emerald-300">{formatPace(movingPace, data.units)}</div><p className="text-xs text-slate-400 mt-2">Elapsed {formatPace(elapsedPace, data.units)}</p></div>
+          </section>
+          {data.raceDate && <div className="flex flex-wrap items-center gap-3 py-4 border-b border-slate-700 text-sm text-slate-300"><CloudSun size={18} /><span>{data.raceDate}</span>
+            {data.weather ? <span>{getWeatherDescription(data.weather.conditionCode)} / {data.weather.temperatureMax} C / wind {data.weather.windSpeed} km/h / rain {data.weather.precipitationProb}%</span> : <span className="text-slate-400">Forecast unavailable for this date. Plan is unchanged.</span>}</div>}
+          <nav aria-label="Analysis views" className="segmented workspace-tabs">
+            {[['route', 'Course'], ['splits', 'Splits'], ['strategy', 'Strategy']].map(([value, label]) => <button key={value} type="button" aria-pressed={view === value} onClick={() => { setView(value); setHoveredDist(null); }}>{label}</button>)}
+          </nav>
+          {view === 'route' && <>
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+              <section className="min-w-0"><div className="flex flex-wrap justify-between items-center gap-3 mb-4"><h3 className="flex items-center gap-2 text-sm font-medium"><Mountain size={17} /> Elevation profile</h3>
+                <select aria-label="Profile smoothing" value={smoothing} onChange={event => setSmoothing(event.target.value as SmoothingLevel)} className="!w-auto !py-1 !text-xs"><option value="raw">Analysis heights</option><option value="soft">Light smoothing</option><option value="strong">Strong smoothing</option></select></div>
+                <div className="h-[380px] sm:h-[440px]"><ElevationProfile rawData={data.rawPoints} units={data.units} onHover={setHoveredDist} hoveredDist={hoveredDist} smoothing={smoothing} aidStations={data.aidStations} /></div>
+              </section>
+              <section className="min-w-0"><div className="flex justify-between items-center gap-3 mb-4"><h3 className="flex items-center gap-2 text-sm font-medium"><MapIcon size={17} /> Course map</h3>
+                <label className="flex items-center gap-2"><Layers size={15} /><select aria-label="Map overlay" value={mapMetric} onChange={event => setMapMetric(event.target.value as MapMetric)} className="!w-auto !py-1 !text-xs"><option value="gradient">Gradient</option><option value="pace">Moving pace</option><option value="bank">Time bank</option><option value="fatigue">Effort progress</option></select></label></div>
+                <div className="h-[380px] sm:h-[440px] overflow-hidden rounded-lg"><MapVisualizer sectors={data.plan} activeMetric={mapMetric} avgPaceSeconds={mapMetric === 'bank' ? elapsedPace : movingPace} units={data.units} hoveredDist={hoveredDist} onHover={setHoveredDist} aidStations={data.aidStations} /></div>
+              </section>
             </div>
-            <FileUpload 
-              onFileSelect={handleFileSelect} 
-              isProcessing={status === AnalysisStatus.PARSING} 
-            />
-          </div>
-        )}
-
-        {/* 2. Config State */}
-        {data && status === AnalysisStatus.TIME_SELECTION && stats && (
-          <TimeSelection 
-            defaultDistanceKm={stats.totalDistance / 1000}
-            onConfirm={handleConfigConfirm}
-          />
-        )}
-
-        {/* 3. Dashboard State */}
-        {data && data.plan && (status === AnalysisStatus.COMPLETE || status === AnalysisStatus.ANALYZING_AI) && (
-          <div className="space-y-8">
-            
-            {/* --- RACE TITLE --- */}
-            {data.stats.name && data.stats.name !== "Unknown Route" && (
-                <div className="flex items-center gap-2 -mb-4">
-                    <Flag className="w-5 h-5 text-blue-500" />
-                    <h2 className="text-2xl font-bold text-white tracking-wide">{data.stats.name}</h2>
-                </div>
-            )}
-
-            {/* --- SECTION: HEADLINE STATS --- */}
-            <section className={`grid grid-cols-2 ${data.weather ? 'lg:grid-cols-5' : 'lg:grid-cols-4'} gap-4`}>
-              <div className="bg-slate-800/60 border border-slate-700/60 p-6 rounded-2xl relative overflow-hidden group hover:border-slate-600 transition-colors">
-                <div className="absolute top-0 right-0 p-4 opacity-5 group-hover:opacity-10 transition-opacity">
-                   <MapIcon className="w-16 h-16 text-blue-400" />
-                </div>
-                <div className="text-slate-400 font-bold text-xs uppercase tracking-wider mb-2">Total Distance</div>
-                <div className="text-3xl lg:text-4xl font-black text-white tracking-tight">
-                  {formatDistance(data.stats.totalDistance, data.units)} <span className="text-lg text-slate-500 font-medium">{data.units === 'metric' ? 'km' : 'mi'}</span>
-                </div>
-              </div>
-
-              <div className="bg-slate-800/60 border border-slate-700/60 p-6 rounded-2xl">
-                <div className="text-slate-400 font-bold text-xs uppercase tracking-wider mb-2">Target Time</div>
-                <div className="text-3xl lg:text-4xl font-black text-white tracking-tight">
-                  {formatDuration(data.targetTimeSeconds || 0)}
-                </div>
-              </div>
-
-              <div className="bg-slate-800/60 border border-slate-700/60 p-6 rounded-2xl">
-                <div className="text-slate-400 font-bold text-xs uppercase tracking-wider mb-2">Total Gain</div>
-                <div className="text-3xl lg:text-4xl font-black text-orange-400 tracking-tight">
-                  +{formatElevation(data.stats.totalElevationGain, data.units)} <span className="text-lg text-orange-500/60 font-medium">{data.units === 'metric' ? 'm' : 'ft'}</span>
-                </div>
-              </div>
-
-              <div className="bg-slate-800/60 border border-slate-700/60 p-6 rounded-2xl">
-                <div className="text-slate-400 font-bold text-xs uppercase tracking-wider mb-2">Average Pace</div>
-                <div className="text-3xl lg:text-4xl font-black text-blue-400 tracking-tight">
-                   {formatPace(getAvgPaceSeconds(), data.units)}
-                </div>
-              </div>
-              
-              {/* Weather Card - Only rendered if data exists */}
-              {data.weather && (
-                  <div className="bg-gradient-to-br from-indigo-900/50 to-slate-800 border border-indigo-500/30 p-6 rounded-2xl relative overflow-hidden">
-                     <div className="text-indigo-300 font-bold text-xs uppercase tracking-wider mb-2 flex items-center gap-2">
-                        <CloudSun className="w-4 h-4"/> Conditions
-                     </div>
-                     <div className="flex items-center gap-4">
-                        <span className="text-4xl">{getWeatherIcon(data.weather.conditionCode)}</span>
-                        <div>
-                            <div className="text-2xl font-bold text-white">{data.weather.temperatureMax}°C</div>
-                            <div className="text-xs text-indigo-200">{getWeatherDescription(data.weather.conditionCode)}</div>
-                        </div>
-                     </div>
-                     <div className="mt-2 text-xs text-slate-400 flex justify-between">
-                        <span>💨 {data.weather.windSpeed} km/h</span>
-                        <span>💧 {data.weather.precipitationProb}%</span>
-                     </div>
-                  </div>
-              )}
-
-            </section>
-
-            {/* --- SECTION: TOP ROW (TERRAIN + MAP) --- */}
-            <div className="grid grid-cols-1 xl:grid-cols-3 gap-8">
-              
-              {/* Left Column: Elevation Profile (Taller now) */}
-              <div className="xl:col-span-2 bg-slate-800/50 border border-slate-700/50 p-6 rounded-2xl shadow-xl flex flex-col h-[500px]">
-                 <div className="flex items-center justify-between mb-4">
-                    <div className="flex items-center gap-2">
-                        <Mountain className="w-5 h-5 text-slate-400" />
-                        <h2 className="text-lg font-bold text-white uppercase tracking-wider">Terrain Profile</h2>
-                    </div>
-                    {/* Smoothing Controls */}
-                    <div className="flex items-center gap-2 bg-slate-900/80 p-1 rounded-lg border border-slate-800">
-                        <span className="text-xs font-bold text-slate-500 uppercase px-2">Smooth</span>
-                        <select 
-                            value={smoothing}
-                            onChange={(e) => setSmoothing(e.target.value as SmoothingLevel)}
-                            className="bg-slate-800 text-xs text-white px-2 py-1 rounded outline-none border-none focus:ring-1 focus:ring-blue-500 cursor-pointer"
-                        >
-                            <option value="raw">Raw Data</option>
-                            <option value="soft">Soft Smooth</option>
-                            <option value="strong">Big Smooth</option>
-                        </select>
-                    </div>
-                  </div>
-                <div className="flex-1 w-full relative">
-                  <ElevationProfile 
-                    rawData={data.rawPoints} 
-                    units={data.units} 
-                    onHover={setHoveredDist}
-                    hoveredDist={hoveredDist}
-                    smoothing={smoothing}
-                    aidStations={data.aidStations}
-                  />
-                </div>
-              </div>
-
-               {/* Right Column: Map Visualizer */}
-               <div className="xl:col-span-1 bg-slate-800/50 border border-slate-700/50 rounded-2xl shadow-xl overflow-hidden relative h-[500px]">
-                   <div className="absolute top-4 right-4 z-[400] bg-slate-900/90 border border-slate-700 rounded-lg p-1 shadow-lg">
-                      <div className="flex items-center space-x-2 px-2 py-1 border-b border-slate-800 mb-1">
-                          <Layers className="w-3 h-3 text-slate-400" />
-                          <span className="text-xs font-bold text-slate-300 uppercase">Overlay</span>
-                      </div>
-                      <select 
-                        className="bg-slate-900 text-xs text-white p-1 outline-none w-full cursor-pointer rounded border-none focus:ring-0"
-                        value={mapMetric}
-                        onChange={(e) => setMapMetric(e.target.value as MapMetric)}
-                      >
-                          <option className="bg-slate-900 text-white" value="gradient">Gradient</option>
-                          <option className="bg-slate-900 text-white" value="pace">Target Pace</option>
-                          <option className="bg-slate-900 text-white" value="bank">Time Bank</option>
-                          <option className="bg-slate-900 text-white" value="fatigue">Fatigue (Physio)</option>
-                      </select>
-                   </div>
-                   <MapVisualizer 
-                      sectors={data.plan} 
-                      activeMetric={mapMetric} 
-                      avgPaceSeconds={getAvgPaceSeconds()}
-                      units={data.units}
-                      hoveredDist={hoveredDist}
-                      onHover={setHoveredDist}
-                      aidStations={data.aidStations}
-                   />
-               </div>
-            </div>
-
-            {/* --- SECTION: ANALYTICS & LOGS (New) --- */}
-            <RouteInsights 
-                stats={data.stats} 
-                sectors={data.plan} 
-                units={data.units} 
-                targetTimeSeconds={data.targetTimeSeconds || 0}
-            />
-
-            {/* --- SECTION: DATA TABLE --- */}
-            <section className="pt-2">
-              <div className="flex items-center justify-between mb-6 pt-4 border-t border-slate-800 flex-wrap gap-4">
-                 <div className="flex items-center gap-2">
-                  <MapIcon className="w-6 h-6 text-slate-400" />
-                  <h2 className="text-2xl font-bold text-white">Sector Breakdown</h2>
-                 </div>
-                 
-                 {/* Updated Compact Legend */}
-                 <div className="flex flex-wrap gap-x-4 gap-y-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    <span className="flex items-center"><div className="w-2 h-2 rounded-full mr-1.5" style={{background:'#dc2626'}}></div> Steep Climb</span>
-                    <span className="flex items-center"><div className="w-2 h-2 rounded-full mr-1.5" style={{background:'#fb923c'}}></div> Climb</span>
-                    <span className="flex items-center"><div className="w-2 h-2 rounded-full mr-1.5" style={{background:'#60a5fa'}}></div> Flat</span>
-                    <span className="flex items-center"><div className="w-2 h-2 rounded-full mr-1.5" style={{background:'#34d399'}}></div> Descent</span>
-                    <span className="flex items-center"><div className="w-2 h-2 rounded-full mr-1.5" style={{background:'#0d9488'}}></div> Steep Desc</span>
-                 </div>
-              </div>
-              <SectorList sectors={data.plan} units={data.units} />
-            </section>
-
-            {/* --- SECTION: STRATEGY CHARTS --- */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pb-20">
-                 {/* Chart 1 */}
-                 <div className="bg-slate-800/50 border border-slate-700/50 p-6 rounded-2xl h-[400px] flex flex-col">
-                    <h4 className="text-slate-400 text-xs font-bold uppercase tracking-wider mb-4 flex items-center gap-2">
-                      <Zap className="w-4 h-4" /> Pace Strategy
-                    </h4>
-                    <div className="flex-1 min-h-0">
-                      <PaceStrategyChart sectors={data.plan} units={data.units} />
-                    </div>
-                 </div>
-
-                 {/* Chart 2 */}
-                 <div className="bg-slate-800/50 border border-slate-700/50 p-6 rounded-2xl h-[400px] flex flex-col">
-                    <h4 className="text-slate-400 text-xs font-bold uppercase tracking-wider mb-4 flex items-center gap-2">
-                      <TrendingUp className="w-4 h-4" /> Gradient Distribution
-                    </h4>
-                    <div className="flex-1 min-h-0">
-                      <GradientDistributionChart rawData={data.rawPoints} units={data.units} />
-                    </div>
-                 </div>
-
-                 {/* Chart 3 */}
-                 <div className="bg-slate-800/50 border border-slate-700/50 p-6 rounded-2xl h-[400px] flex flex-col">
-                    <h4 className="text-slate-400 text-xs font-bold uppercase tracking-wider mb-4 flex items-center gap-2">
-                       <Activity className="w-4 h-4" /> Pace Variance
-                    </h4>
-                    <div className="flex-1 min-h-0">
-                       <PaceVarianceChart sectors={data.plan} avgPaceSeconds={getAvgPaceSeconds()} units={data.units} />
-                    </div>
-                 </div>
-
-                 {/* Chart 4 */}
-                 <div className="bg-slate-800/50 border border-slate-700/50 p-6 rounded-2xl h-[400px] flex flex-col">
-                    <h4 className="text-slate-400 text-xs font-bold uppercase tracking-wider mb-4 flex items-center gap-2">
-                       <RefreshCw className="w-4 h-4" /> Time Bank
-                    </h4>
-                    <div className="flex-1 min-h-0">
-                       <TimeBankChart sectors={data.plan} avgPaceSeconds={getAvgPaceSeconds()} units={data.units} />
-                    </div>
-                 </div>
-            </div>
-            
-          </div>
-        )}
+            <div className="analysis-band mt-8"><RouteInsights stats={data.stats} sectors={data.plan} units={data.units} targetTimeSeconds={data.targetTimeSeconds ?? 0} aidStations={data.aidStations} /></div>
+          </>}
+          {view === 'splits' && <SectorList sectors={data.plan} units={data.units} />}
+          {view === 'strategy' && <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+            <section className="min-w-0"><h3 className="field-label">Moving pace by sector</h3><div className="h-[340px]"><PaceStrategyChart sectors={data.plan} units={data.units} /></div></section>
+            <section className="min-w-0"><h3 className="field-label">Gradient distribution / distance share</h3><div className="h-[340px]"><GradientDistributionChart rawData={data.rawPoints} units={data.units} /></div></section>
+            <section className="min-w-0"><h3 className="field-label">Pace difference / seconds per {data.units === 'metric' ? 'km' : 'mi'}</h3><div className="h-[340px]"><PaceVarianceChart sectors={data.plan} avgPaceSeconds={movingPace} units={data.units} /></div></section>
+            <section className="min-w-0"><h3 className="field-label">Time bank / seconds vs. even elapsed pace</h3><div className="h-[340px]"><TimeBankChart sectors={data.plan} avgPaceSeconds={elapsedPace} units={data.units} /></div></section>
+          </div>}
+          <footer className="border-t border-slate-700 mt-10 pt-5 text-xs text-slate-500 flex flex-wrap gap-x-6 gap-y-2"><span>{data.stats.pointCount.toLocaleString()} analysis points / {data.plan.length} sectors</span><span>Terrain-based estimate, not a performance prediction.</span></footer>
+        </></Suspense>}
       </main>
     </div>
   );

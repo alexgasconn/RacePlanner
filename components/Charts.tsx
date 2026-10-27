@@ -8,26 +8,12 @@ import { GPXPoint, PlannedSector, UnitSystem, SmoothingLevel, AidStation } from 
 import { formatPace, formatDistance, formatElevation, KM_TO_MILES } from '../utils/unitUtils';
 import { formatDuration } from '../utils/geoUtils';
 import { Droplets } from 'lucide-react';
+import { getTerrainClass as classifyTerrain, getTerrainDistribution } from '../utils/terrainUtils';
 
 // --- PROFESSIONAL COLOR PALETTE & CLASSIFICATION ---
 
 const getTerrainClass = (grad: number) => {
-    // New Palette Specification:
-    // Steep Climb (> 10%)       – Rich Red #dc2626
-    // Moderate Climb (5% to 10%)– Orange #fb923c
-    // Light Climb (1% to 5%)    – Warm Yellow #fcd34d
-    // Flat (-1% to 1%)          – Soft Blue #60a5fa
-    // Light Descent (-5% to -1%)– Mint #34d399
-    // Moderate Descent (-10% to -5%) – Turquoise #2dd4bf
-    // Steep Descent (< -10%)    – Deep Teal #0d9488
-
-    if (grad > 10) return { label: 'Steep Climb', color: '#dc2626' };
-    if (grad > 5)  return { label: 'Mod Climb', color: '#fb923c' };
-    if (grad > 1)  return { label: 'Light Climb', color: '#fcd34d' };
-    if (grad >= -1) return { label: 'Flat', color: '#60a5fa' };
-    if (grad >= -5) return { label: 'Light Desc', color: '#34d399' };
-    if (grad >= -10) return { label: 'Mod Desc', color: '#2dd4bf' };
-    return { label: 'Steep Desc', color: '#0d9488' };
+  return classifyTerrain(grad);
 };
 
 const getGradientColor = (val: number) => getTerrainClass(val).color;
@@ -49,7 +35,8 @@ export const ElevationProfile: React.FC<ChartProps> = ({ rawData, units, onHover
   // 1. Process Data & Calculate Gradients
   const chartData = useMemo(() => {
     // A. Downsample first for performance
-    const downsampled = rawData.filter((_, i) => i === 0 || i % 5 === 0 || i === rawData.length - 1);
+    const stride = Math.max(1, Math.ceil(rawData.length / 1500));
+    const downsampled = rawData.filter((_, i) => i === 0 || i % stride === 0 || i === rawData.length - 1);
     
     // B. Apply Smoothing (Moving Average)
     const windowSize = smoothing === 'strong' ? 12 : smoothing === 'soft' ? 5 : 0;
@@ -85,8 +72,8 @@ export const ElevationProfile: React.FC<ChartProps> = ({ rawData, units, onHover
       }
 
       return {
-        dist: parseFloat(formatDistance(p.distFromStart, units)),
-        ele: parseInt(formatElevation(p.ele, units)),
+        dist: p.distFromStart / 1000 * (units === 'metric' ? 1 : KM_TO_MILES),
+        ele: p.ele * (units === 'metric' ? 1 : 3.28084),
         rawDist: p.distFromStart,
         gradient: grad
       };
@@ -96,7 +83,7 @@ export const ElevationProfile: React.FC<ChartProps> = ({ rawData, units, onHover
   // 2. Find closest active point
   let activePoint = null;
   if (hoveredDist !== null && hoveredDist !== undefined) {
-      const unitDist = parseFloat(formatDistance(hoveredDist, units));
+      const unitDist = hoveredDist / 1000 * (units === 'metric' ? 1 : KM_TO_MILES);
       activePoint = chartData.reduce((prev, curr) => {
         return (Math.abs(curr.dist - unitDist) < Math.abs(prev.dist - unitDist) ? curr : prev);
       });
@@ -167,9 +154,9 @@ export const ElevationProfile: React.FC<ChartProps> = ({ rawData, units, onHover
           data={chartData} 
           margin={{ top: 20, right: 10, left: -10, bottom: 0 }}
           onMouseMove={(e) => {
-            if (e.activePayload && e.activePayload[0] && onHover) {
-              const d = e.activePayload[0].payload.rawDist;
-              onHover(d);
+            if (e.activeIndex != null && onHover) {
+              const point = chartData[Number(e.activeIndex)];
+              if (point) onHover(point.rawDist);
             }
           }}
         >
@@ -193,14 +180,14 @@ export const ElevationProfile: React.FC<ChartProps> = ({ rawData, units, onHover
             tickCount={8}
             tickLine={false}
             axisLine={false}
-            tickFormatter={(val) => `${val} ${units === 'metric' ? 'km' : 'mi'}`}
+            tickFormatter={(val) => `${Number(val).toFixed(1)} ${units === 'metric' ? 'km' : 'mi'}`}
           />
           
           <YAxis 
             stroke="#64748b" 
             tick={{fontSize: 11, fontWeight: 500}} 
             // Clamp min value to 0 unless data goes negative
-            domain={[dataMin => Math.max(0, Math.floor(dataMin - 20)), 'dataMax + 20']} 
+            domain={[dataMin => Math.floor(dataMin - 20), 'dataMax + 20']}
             tickLine={false}
             axisLine={false}
             tickFormatter={(val) => `${val}`}
@@ -211,14 +198,14 @@ export const ElevationProfile: React.FC<ChartProps> = ({ rawData, units, onHover
             cursor={{ stroke: '#fff', strokeWidth: 1, strokeDasharray: '4 4' }}
             contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', color: '#f8fafc', borderRadius: '8px', boxShadow: '0 10px 15px -3px rgba(0, 0, 0, 0.5)' }}
             labelStyle={{ color: '#94a3b8', fontSize: '12px', fontWeight: 'bold', marginBottom: '4px', display: 'block' }}
-            labelFormatter={(label) => `${label} ${units === 'metric' ? 'km' : 'mi'}`}
-            formatter={(value: any, name: string, props: any) => {
+            labelFormatter={(label) => `${Number(label).toFixed(2)} ${units === 'metric' ? 'km' : 'mi'}`}
+            formatter={(value, name, props) => {
                if (name === 'Elevation') {
                    const grad = props.payload.gradient;
                    const terrain = getTerrainClass(grad);
                    return [
                        <div key="tool" className="flex flex-col gap-1 min-w-[120px]">
-                           <span className="text-2xl font-bold text-white">{value} <span className="text-sm text-slate-500 font-normal">{units === 'metric' ? 'm' : 'ft'}</span></span>
+                           <span className="text-2xl font-bold text-white">{Math.round(Number(value))} <span className="text-sm text-slate-500 font-normal">{units === 'metric' ? 'm' : 'ft'}</span></span>
                            <div className="flex items-center gap-2 mt-1 pt-2 border-t border-slate-700">
                                <div className="w-2 h-2 rounded-full" style={{ background: terrain.color }}></div>
                                <span className="text-xs font-bold uppercase tracking-wider" style={{ color: terrain.color }}>
@@ -244,7 +231,7 @@ export const ElevationProfile: React.FC<ChartProps> = ({ rawData, units, onHover
             strokeWidth={2}
             fill="url(#slopeGradient)" 
             animationDuration={1500}
-            isAnimationActive={true}
+            isAnimationActive={false}
             filter="url(#shadow)"
           />
           
@@ -334,14 +321,15 @@ export const PaceStrategyChart: React.FC<ChartProps> = ({ sectors, units }) => {
           <Tooltip 
             contentStyle={{ backgroundColor: '#1e293b', borderColor: '#475569', color: '#f8fafc' }}
             labelFormatter={(label) => `${units === 'metric' ? 'Km' : 'Mi'} ${label}`}
-            formatter={(value: any, name: string) => {
-              if (name === 'pace') return [formatPace(value, units), 'Target Pace'];
-              if (name === 'gradient') return [`${parseFloat(value).toFixed(1)}%`, 'Gradient'];
+            formatter={(value, name) => {
+              if (name === 'pace') return [formatPace(Number(value), units), 'Target Pace'];
+              if (name === 'gradient') return [`${Number(value).toFixed(1)}%`, 'Gradient'];
               return [value, name];
             }}
           />
           <Bar yAxisId="right" dataKey="gradient" fill="#94a3b8" opacity={0.1} barSize={undefined} />
           <Line 
+            isAnimationActive={false}
             yAxisId="left"
             type="monotone" 
             dataKey="pace" 
@@ -357,72 +345,7 @@ export const PaceStrategyChart: React.FC<ChartProps> = ({ sectors, units }) => {
 };
 
 export const GradientDistributionChart: React.FC<ChartProps> = ({ rawData }) => {
-  const data = useMemo(() => {
-    if (!rawData || rawData.length < 2) return [];
-
-    const SAMPLE_DIST_METERS = 100; 
-    const gradients: number[] = [];
-    const totalDist = rawData[rawData.length - 1].distFromStart;
-    
-    let lastIdx = 0;
-    const findEleAt = (targetDist: number): number | null => {
-        for(let i = lastIdx; i < rawData.length - 1; i++) {
-            if (rawData[i].distFromStart <= targetDist && rawData[i+1].distFromStart >= targetDist) {
-                const p1 = rawData[i];
-                const p2 = rawData[i+1];
-                const segmentLen = p2.distFromStart - p1.distFromStart;
-                if (segmentLen === 0) return p1.ele;
-                const ratio = (targetDist - p1.distFromStart) / segmentLen;
-                lastIdx = i; 
-                return p1.ele + (p2.ele - p1.ele) * ratio;
-            }
-        }
-        return null;
-    };
-
-    for(let d = 0; d < totalDist - SAMPLE_DIST_METERS; d += SAMPLE_DIST_METERS) {
-        const ele1 = findEleAt(d);
-        const ele2 = findEleAt(d + SAMPLE_DIST_METERS);
-        
-        if (ele1 !== null && ele2 !== null) {
-            const gain = ele2 - ele1;
-            const grad = (gain / SAMPLE_DIST_METERS) * 100;
-            gradients.push(grad);
-        }
-    }
-
-    if (gradients.length === 0) return [];
-
-    const minG = Math.floor(Math.min(...gradients));
-    const maxG = Math.ceil(Math.max(...gradients));
-    
-    let binSize = 1;
-    const range = maxG - minG;
-    if (range < 5) binSize = 0.5;
-    if (range > 25) binSize = 2;
-
-    const bins: Record<string, { label: string, count: number, min: number, color: string }> = {};
-    
-    for (let i = Math.floor(minG / binSize) * binSize; i < maxG; i += binSize) {
-        const label = `${i.toFixed(1)}%`;
-        bins[label] = { 
-            label, 
-            count: 0, 
-            min: i,
-            color: getGradientColor(i + binSize/2)
-        };
-    }
-
-    gradients.forEach(g => {
-        const binStart = Math.floor(g / binSize) * binSize;
-        const label = `${binStart.toFixed(1)}%`;
-        if (bins[label]) bins[label].count++;
-    });
-
-    return Object.values(bins)
-      .filter(b => b.count > 0)
-      .sort((a, b) => a.min - b.min);
-  }, [rawData]);
+  const data = useMemo(() => getTerrainDistribution(rawData ?? []), [rawData]);
 
   if (data.length === 0) return null;
 
@@ -431,13 +354,14 @@ export const GradientDistributionChart: React.FC<ChartProps> = ({ rawData }) => 
       <ResponsiveContainer width="100%" height="100%">
         <BarChart data={data} margin={{ top: 10, right: 10, left: -20, bottom: 0 }} barCategoryGap="10%">
           <CartesianGrid strokeDasharray="3 3" stroke="#334155" vertical={false} />
-          <XAxis dataKey="label" stroke="#94a3b8" fontSize={10} interval={0} tickLine={false} axisLine={false} height={20} />
-          <YAxis stroke="#94a3b8" fontSize={10} tickLine={false} axisLine={false}/>
+          <XAxis dataKey="label" stroke="#94a3b8" fontSize={9} interval={0} angle={-30} textAnchor="end" tickLine={false} axisLine={false} height={65} />
+          <YAxis stroke="#94a3b8" fontSize={10} tickLine={false} axisLine={false} unit="%" />
           <Tooltip 
             cursor={{fill: '#334155', opacity: 0.2}}
             contentStyle={{ backgroundColor: '#1e293b', borderColor: '#475569', color: '#f8fafc' }}
+            formatter={value => [`${Number(value).toFixed(1)}%`, 'Distance share']}
           />
-          <Bar dataKey="count" radius={[2, 2, 0, 0]}>
+          <Bar dataKey="percent" radius={[2, 2, 0, 0]} isAnimationActive={false}>
              {data.map((entry, index) => (
                 <Cell key={`cell-${index}`} fill={entry.color} />
               ))}
@@ -454,7 +378,7 @@ export const PaceVarianceChart: React.FC<ChartProps> = ({ sectors, avgPaceSecond
   
   const data = sortedSectors.map(s => ({
     km: parseFloat(formatDistance(s.endDist, units)),
-    variance: s.targetPaceSeconds - avgPaceSeconds, 
+    variance: (s.targetPaceSeconds - avgPaceSeconds) / (units === 'metric' ? 1 : KM_TO_MILES),
     distNum: s.endDist
   }));
 
@@ -488,7 +412,7 @@ export const PaceVarianceChart: React.FC<ChartProps> = ({ sectors, avgPaceSecond
            <Tooltip 
               cursor={{fill: '#334155', opacity: 0.2}}
               contentStyle={{ backgroundColor: '#1e293b', borderColor: '#475569', color: '#f8fafc' }}
-              formatter={(val: number) => [`${Math.abs(Math.round(val))}s ${val > 0 ? 'slower' : 'faster'}`, 'Vs Avg']}
+              formatter={val => [`${Math.abs(Math.round(Number(val)))}s ${Number(val) > 0 ? 'slower' : 'faster'}`, 'Vs moving average']}
            />
            <ReferenceLine y={0} stroke="#cbd5e1" strokeWidth={1} />
            <Bar dataKey="variance" isAnimationActive={false}>
@@ -552,13 +476,14 @@ export const TimeBankChart: React.FC<ChartProps> = ({ sectors, avgPaceSeconds, u
                     <YAxis stroke="#94a3b8" tick={{fontSize: 10}} tickLine={false} axisLine={false}/>
                     <Tooltip 
                         contentStyle={{ backgroundColor: '#1e293b', borderColor: '#475569', color: '#f8fafc' }}
-                        formatter={(val: number) => [
-                            `${val > 0 ? '+' : '-'}${formatDuration(Math.abs(val))}`, 
-                            val > 0 ? 'Banked (Ahead)' : 'Debt (Behind)'
+                        formatter={val => [
+                          `${Number(val) >= 0 ? '+' : '-'}${formatDuration(Math.abs(Number(val)))}`, 
+                          Number(val) >= 0 ? 'Ahead' : 'Behind'
                         ]}
                     />
                     <ReferenceLine y={0} stroke="#94a3b8" strokeDasharray="3 3"/>
                     <Area 
+                      isAnimationActive={false}
                         type="monotone" 
                         dataKey="delta" 
                         stroke="#22c55e" 

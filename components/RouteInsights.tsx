@@ -1,18 +1,19 @@
 
 import React from 'react';
 import { TrendingUp, Zap, ArrowRight, Activity, Percent, Mountain, Timer, ArrowUpRight, Flag, BrainCircuit } from 'lucide-react';
-import { PlannedSector, TrackStats, UnitSystem } from '../types';
+import { AidStation, PlannedSector, TrackStats, UnitSystem } from '../types';
 import { formatDuration } from '../utils/geoUtils';
-import { formatDistance, formatElevation } from '../utils/unitUtils';
+import { convertDistanceInputToMeters, formatDistance, formatElevation } from '../utils/unitUtils';
 
 interface RouteInsightsProps {
   stats: TrackStats;
   sectors: PlannedSector[];
   units: UnitSystem;
   targetTimeSeconds: number;
+    aidStations?: AidStation[];
 }
 
-const RouteInsights: React.FC<RouteInsightsProps> = ({ stats, sectors, units, targetTimeSeconds }) => {
+const RouteInsights: React.FC<RouteInsightsProps> = ({ stats, sectors, units, targetTimeSeconds, aidStations = [] }) => {
   if (!sectors.length) return null;
 
   // 1. Calculate Splits (Strategy)
@@ -20,20 +21,13 @@ const RouteInsights: React.FC<RouteInsightsProps> = ({ stats, sectors, units, ta
   const halfDist = totalDist / 2;
   
   let firstHalfTime = 0;
-  let secondHalfTime = 0;
-  
-  sectors.forEach(s => {
-      if (s.endDist <= halfDist) {
-          firstHalfTime += s.targetDurationSeconds;
-      } else if (s.startDist >= halfDist) {
-          secondHalfTime += s.targetDurationSeconds;
-      } else {
-          // Split sector logic
-          const ratio = (halfDist - s.startDist) / (s.endDist - s.startDist);
-          firstHalfTime += s.targetDurationSeconds * ratio;
-          secondHalfTime += s.targetDurationSeconds * (1 - ratio);
-      }
-  });
+    sectors.forEach(sector => {
+        const ratio = Math.max(0, Math.min(1, (halfDist - sector.startDist) / (sector.endDist - sector.startDist)));
+        firstHalfTime += (sector.targetDurationSeconds - (sector.stopDurationSeconds ?? 0)) * ratio;
+    });
+    firstHalfTime += aidStations.filter(station => convertDistanceInputToMeters(station.distanceFromStart, units) <= halfDist)
+        .reduce((sum, station) => sum + station.penaltySeconds, 0);
+    const secondHalfTime = targetTimeSeconds - firstHalfTime;
 
   const splitDiff = secondHalfTime - firstHalfTime;
   const isNegativeSplit = splitDiff < 0;
@@ -41,6 +35,7 @@ const RouteInsights: React.FC<RouteInsightsProps> = ({ stats, sectors, units, ta
   // 2. Key Landmarks
   const cruxSector = [...sectors].sort((a, b) => b.avgGradient - a.avgGradient)[0];
   const summitSector = [...sectors].sort((a, b) => b.maxEle - a.maxEle)[0];
+    const summitPoint = summitSector.points.reduce((highest, point) => point.ele > highest.ele ? point : highest);
   
   // The Grind Logic
   let maxGrindDist = 0;
@@ -71,18 +66,27 @@ const RouteInsights: React.FC<RouteInsightsProps> = ({ stats, sectors, units, ta
   const totalGainUnit = units === 'metric' ? stats.totalElevationGain : stats.totalElevationGain * 3.28084;
   
   const vertRatio = Math.round(totalGainUnit / totalDistUnit);
-  const flatDist = sectors.filter(s => Math.abs(s.avgGradient) < 4).reduce((acc, s) => acc + (s.endDist - s.startDist), 0);
+    let flatDist = 0;
+    let steepDist = 0;
+    sectors.forEach(sector => sector.points.forEach((point, index) => {
+        if (!index) return;
+        const previous = sector.points[index - 1];
+        const distance = point.distFromStart - previous.distFromStart;
+        if (distance <= 0) return;
+        const grade = (point.ele - previous.ele) / distance * 100;
+        if (Math.abs(grade) < 4) flatDist += distance;
+        if (grade > 8) steepDist += distance;
+    }));
   const runnability = Math.round((flatDist / stats.totalDistance) * 100);
   
   // Lowered threshold from 10% to 8% per user request
-  const steepDist = sectors.filter(s => s.avgGradient > 8).reduce((acc, s) => acc + (s.endDist - s.startDist), 0);
   const steepness = Math.round((steepDist / stats.totalDistance) * 100);
 
   return (
-    <div className="bg-slate-800/50 border border-slate-700/50 p-6 rounded-2xl shadow-xl mb-8">
+    <div className="py-2 mb-8">
         <div className="flex items-center gap-2 mb-6 border-b border-slate-700/50 pb-4">
             <BrainCircuit className="w-5 h-5 text-blue-400" />
-            <h3 className="text-lg font-bold text-white uppercase tracking-wider">Race Intelligence</h3>
+            <h3 className="text-sm font-medium text-white">Course analysis</h3>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 divide-y lg:divide-y-0 lg:divide-x divide-slate-700/50">
@@ -106,7 +110,7 @@ const RouteInsights: React.FC<RouteInsightsProps> = ({ stats, sectors, units, ta
                     <div className="flex items-center gap-3">
                         <div className="p-2 bg-slate-900 rounded-lg text-emerald-500"><Percent className="w-4 h-4"/></div>
                         <div>
-                            <div className="text-sm text-slate-400">Runnability</div>
+                            <div className="text-sm text-slate-400">Gentle terrain</div>
                             <div className="text-xs text-slate-600 font-mono">Under 4% grade</div>
                         </div>
                     </div>
@@ -138,7 +142,7 @@ const RouteInsights: React.FC<RouteInsightsProps> = ({ stats, sectors, units, ta
                         </div>
                         <div className="text-right">
                              <div className="text-white font-bold">{formatElevation(summitSector.maxEle, units)} {units === 'metric' ? 'm' : 'ft'}</div>
-                             <div className="text-[10px] text-slate-500 font-mono">at Km {formatDistance(summitSector.startDist, units)}</div>
+                             <div className="text-xs text-slate-400 font-mono">at {formatDistance(summitPoint.distFromStart, units)} {units === 'metric' ? 'km' : 'mi'}</div>
                         </div>
                     </div>
 
@@ -150,7 +154,7 @@ const RouteInsights: React.FC<RouteInsightsProps> = ({ stats, sectors, units, ta
                         </div>
                         <div className="text-right">
                              <div className="text-white font-bold">{cruxSector.avgGradient.toFixed(1)}% Grade</div>
-                             <div className="text-[10px] text-slate-500 font-mono">at Km {formatDistance(cruxSector.startDist, units)}</div>
+                             <div className="text-xs text-slate-400 font-mono">at {formatDistance(cruxSector.startDist, units)} {units === 'metric' ? 'km' : 'mi'}</div>
                         </div>
                     </div>
 
@@ -163,7 +167,7 @@ const RouteInsights: React.FC<RouteInsightsProps> = ({ stats, sectors, units, ta
                             </div>
                             <div className="text-right">
                                 <div className="text-white font-bold">{formatDistance(maxGrindDist, units)} {units === 'metric' ? 'km' : 'mi'}</div>
-                                <div className="text-[10px] text-slate-500 font-mono">starts Km {formatDistance(grindStartSector.startDist, units)}</div>
+                                <div className="text-xs text-slate-400 font-mono">starts {formatDistance(grindStartSector.startDist, units)} {units === 'metric' ? 'km' : 'mi'}</div>
                             </div>
                         </div>
                      )}
@@ -194,12 +198,12 @@ const RouteInsights: React.FC<RouteInsightsProps> = ({ stats, sectors, units, ta
                         <div className="p-3 bg-slate-900/50 rounded-lg text-center">
                             <div className="text-xs text-slate-500 uppercase font-bold mb-1">First Half</div>
                             <div className="text-lg font-mono font-bold text-white">{formatDuration(firstHalfTime)}</div>
-                            <div className="text-[10px] text-slate-500">Controlled Effort</div>
+                            <div className="text-xs text-slate-400">Including stops</div>
                         </div>
                         <div className="p-3 bg-slate-900/50 rounded-lg text-center">
                             <div className="text-xs text-slate-500 uppercase font-bold mb-1">Second Half</div>
                             <div className="text-lg font-mono font-bold text-white">{formatDuration(secondHalfTime)}</div>
-                            <div className="text-[10px] text-slate-500">{isNegativeSplit ? 'Push Harder' : 'Fade & Grit'}</div>
+                            <div className="text-xs text-slate-400">Including stops</div>
                         </div>
                      </div>
                  </div>

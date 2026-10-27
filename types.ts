@@ -26,6 +26,7 @@ export interface PlannedSector extends Sector {
   accumulatedTimeSeconds: number; // accum time
   fatigueLevel: number; // 0 to 100 representing accumulated fatigue/stress
   hasAidStation?: boolean;
+  stopDurationSeconds?: number;
 }
 
 export interface TrackStats {
@@ -62,6 +63,16 @@ export interface AnalysisResult {
   units: UnitSystem;
   weather?: WeatherData;
   aidStations?: AidStation[];
+  raceDate?: string;
+  sectorSize?: number;
+}
+
+export interface RaceConfiguration {
+  totalSeconds: number;
+  sectorSize: number;
+  units: UnitSystem;
+  date: string;
+  aidStations: AidStation[];
 }
 
 export type MapMetric = 'gradient' | 'pace' | 'elevation' | 'bank' | 'fatigue';
@@ -71,7 +82,7 @@ export enum AnalysisStatus {
   IDLE = 'IDLE',
   PARSING = 'PARSING',
   TIME_SELECTION = 'TIME_SELECTION',
-  ANALYZING_AI = 'ANALYZING_AI',
+  ANALYZING = 'ANALYZING',
   COMPLETE = 'COMPLETE',
   ERROR = 'ERROR'
 }

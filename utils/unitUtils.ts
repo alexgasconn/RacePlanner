@@ -24,9 +24,10 @@ export const formatPace = (secondsPerKm: number, units: UnitSystem): string => {
   if (units === 'imperial') {
     seconds = secondsPerKm / KM_TO_MILES; // seconds per mile
   }
-
+  if (!Number.isFinite(seconds) || seconds <= 0) return `--:--/${units === 'metric' ? 'km' : 'mi'}`;
+  seconds = Math.round(seconds);
   const m = Math.floor(seconds / 60);
-  const s = Math.floor(seconds % 60);
+  const s = seconds % 60;
   return `${m}:${s.toString().padStart(2, '0')}/${units === 'metric' ? 'km' : 'mi'}`;
 };
 

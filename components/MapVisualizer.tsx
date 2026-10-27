@@ -3,6 +3,7 @@ import React, { useEffect, useRef } from 'react';
 import * as L from 'leaflet';
 import { PlannedSector, MapMetric, UnitSystem, GPXPoint, AidStation } from '../types';
 import { KM_TO_MILES } from '../utils/unitUtils';
+import { getTerrainClass } from '../utils/terrainUtils';
 
 interface MapVisualizerProps {
   sectors: PlannedSector[];
@@ -28,20 +29,14 @@ const MapVisualizer: React.FC<MapVisualizerProps> = ({
   const polylinesRef = useRef<L.Polyline[]>([]);
   const hoverMarkerRef = useRef<L.CircleMarker | null>(null);
   const aidMarkersRef = useRef<L.Marker[]>([]);
+    const fittedSectors = useRef<PlannedSector[] | null>(null);
 
   // --- Helpers for Color Scales ---
   const getColor = (sector: PlannedSector): string => {
     switch (activeMetric) {
       case 'gradient':
         // New Palette:
-        const g = sector.avgGradient;
-        if (g > 10) return '#dc2626'; // Steep Climb
-        if (g > 5)  return '#fb923c'; // Mod Climb
-        if (g > 1)  return '#fcd34d'; // Light Climb
-        if (g >= -1) return '#60a5fa'; // Flat
-        if (g >= -5) return '#34d399'; // Light Desc
-        if (g >= -10) return '#2dd4bf'; // Mod Desc
-        return '#0d9488';             // Steep Desc
+        return getTerrainClass(sector.avgGradient).color;
 
       case 'pace':
         const p = sector.targetPaceSeconds;
@@ -87,14 +82,15 @@ const MapVisualizer: React.FC<MapVisualizerProps> = ({
     if (mapInstance.current) return;
 
     const map = L.map(mapRef.current, {
-        zoomControl: false,
+        zoomControl: true,
         attributionControl: false
     });
 
     // Dark Matter Tiles (CartoDB) - Perfect for "High Transparency" / Dark look
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+        L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
-      opacity: 0.9
+            opacity: 1,
+            attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>'
     }).addTo(map);
 
     L.control.attribution({ position: 'bottomright' }).addTo(map);
@@ -111,11 +107,12 @@ const MapVisualizer: React.FC<MapVisualizerProps> = ({
         }
     };
 
-    setTimeout(forceResizeAndFit, 200);
-    setTimeout(forceResizeAndFit, 500);
-    setTimeout(forceResizeAndFit, 1000);
+    const observer = new ResizeObserver(forceResizeAndFit);
+    observer.observe(mapRef.current);
 
     return () => {
+            observer.disconnect();
+            fittedSectors.current = null;
       if (mapInstance.current) {
         mapInstance.current.remove();
         mapInstance.current = null;
@@ -156,14 +153,12 @@ const MapVisualizer: React.FC<MapVisualizerProps> = ({
              onHover(null);
         });
         
-        // @ts-ignore
-        polyline._sectorData = sector; 
-
         polylinesRef.current.push(polyline);
     });
     
-    if (polylinesRef.current.length > 0) {
+    if (polylinesRef.current.length > 0 && fittedSectors.current !== sectors) {
         map.fitBounds(bounds, { padding: [50, 50], animate: true });
+        fittedSectors.current = sectors;
     }
 
   }, [sectors, activeMetric, avgPaceSeconds]); 
@@ -265,11 +260,11 @@ const MapVisualizer: React.FC<MapVisualizerProps> = ({
 
   return (
     <div className="w-full h-full relative z-0">
-        <div ref={mapRef} className="w-full h-full rounded-2xl overflow-hidden" style={{ background: '#0f172a' }} />
+        <div ref={mapRef} role="region" aria-label="Interactive race course map" className="w-full h-full rounded-lg overflow-hidden" style={{ background: '#202024' }} />
         
         {/* Legend Overlay */}
         <div className="absolute bottom-4 left-4 z-[500] bg-slate-900/90 backdrop-blur-md border border-slate-700 p-3 rounded-lg text-xs shadow-xl pointer-events-none">
-             <div className="font-bold text-white mb-2 uppercase tracking-wider">{activeMetric} Map</div>
+             <div className="font-medium text-white mb-2">{activeMetric === 'fatigue' ? 'Effort progress' : activeMetric === 'gradient' ? 'Sector mean grade' : `${activeMetric} map`}</div>
              <div className="flex flex-col gap-1">
                  {activeMetric === 'gradient' && (
                      <>
@@ -297,9 +292,9 @@ const MapVisualizer: React.FC<MapVisualizerProps> = ({
                  )}
                  {activeMetric === 'fatigue' && (
                      <>
-                        <div className="flex items-center gap-2"><div className="w-3 h-3 rounded-full" style={{backgroundColor: '#34d399'}}></div> <span>Fresh</span></div>
-                        <div className="flex items-center gap-2"><div className="w-3 h-3 rounded-full" style={{backgroundColor: '#fcd34d'}}></div> <span>Tired</span></div>
-                        <div className="flex items-center gap-2"><div className="w-3 h-3 rounded-full" style={{backgroundColor: '#dc2626'}}></div> <span>Exhausted</span></div>
+                        <div className="flex items-center gap-2"><div className="w-3 h-3 rounded-full" style={{backgroundColor: '#34d399'}}></div> <span>0-20%</span></div>
+                        <div className="flex items-center gap-2"><div className="w-3 h-3 rounded-full" style={{backgroundColor: '#fcd34d'}}></div> <span>40-60%</span></div>
+                        <div className="flex items-center gap-2"><div className="w-3 h-3 rounded-full" style={{backgroundColor: '#dc2626'}}></div> <span>80-100%</span></div>
                      </>
                  )}
              </div>

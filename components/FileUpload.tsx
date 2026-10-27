@@ -1,200 +1,70 @@
-import React, { ChangeEvent, useState, useEffect } from 'react';
-import { UploadCloud, FolderOpen, ChevronDown, CheckCircle2 } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Upload, ArrowRight, Route } from 'lucide-react';
 
-interface FileUploadProps {
-  onFileSelect: (file: File) => void;
-  isProcessing: boolean;
-}
+interface Props { onFileSelect: (file: File) => void; isProcessing: boolean; }
 
-const FileUpload: React.FC<FileUploadProps> = ({ onFileSelect, isProcessing }) => {
-  const [selectedSample, setSelectedSample] = useState('');
-  const [loadingSample, setLoadingSample] = useState(false);
-  const [dataFiles, setDataFiles] = useState<string[]>([]); // filenames discovered in /data/
+const FileUpload: React.FC<Props> = ({ onFileSelect, isProcessing }) => {
+  const [files, setFiles] = useState<string[]>([]);
+  const [sample, setSample] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [error, setError] = useState('');
+  const inputRef = useRef<HTMLInputElement>(null);
+  const busy = loading || isProcessing;
 
-  // Try multiple candidate URLs to list files in /data/
-  async function fetchDataListing(): Promise<string[]> {
-    const candidates = [
-      '/data/index.json',
-      '/data/manifest.json',
-      '/data/', // may return directory HTML if server lists it
-      `${window.location.origin}/data/`,
-      `${process.env.PUBLIC_URL || ''}/data/`
-    ];
-
-    for (const base of candidates) {
-      try {
-        const resp = await fetch(base, { method: 'GET' });
-        if (!resp.ok) continue;
-        const ct = resp.headers.get('content-type') || '';
-        // JSON manifest
-        if (ct.includes('application/json')) {
-          const j = await resp.json();
-          // accept array of filenames or objects with file props
-          if (Array.isArray(j)) return j.filter(f => typeof f === 'string' && f.toLowerCase().endsWith('.gpx'));
-          if (Array.isArray(j.files)) return j.files.filter((f: any) => typeof f === 'string' && f.toLowerCase().endsWith('.gpx'));
-        }
-        // HTML directory listing -> parse anchors
-        if (ct.includes('text/html')) {
-          const text = await resp.text();
-          const parser = new DOMParser();
-          const doc = parser.parseFromString(text, 'text/html');
-          const links = Array.from(doc.querySelectorAll('a')).map(a => a.getAttribute('href') || '');
-          const gpxs = links
-            .map(h => {
-              try { return decodeURIComponent(h.split('?')[0].split('#')[0]); } catch { return h; }
-            })
-            .filter(h => h && h.toLowerCase().endsWith('.gpx'))
-            .map(h => h.replace(/^\/+/, '')); // normalize
-          if (gpxs.length) return gpxs;
-        }
-        // fallback: if base is folder and server served a single file listing as text
-        const txt = await resp.text();
-        const matches = (txt.match(/[\w\-\s%]+\.(gpx)/gi) || []).map(s => s.trim());
-        if (matches.length) return matches;
-      } catch (e) {
-        // try next candidate
-        continue;
-      }
-    }
-    return [];
-  }
-
-  // --- discover files in /data/ but DO NOT auto-load any file ---
   useEffect(() => {
-    if (isProcessing) return;
-    let cancelled = false;
+    const controller = new AbortController();
+    fetch(`${import.meta.env.BASE_URL}data/index.json`, { signal: controller.signal })
+      .then(response => { if (!response.ok) throw new Error('Route library is unavailable. You can still import a GPX.'); return response.json(); })
+      .then((list: unknown) => {
+        if (!Array.isArray(list)) throw new Error('Invalid route library.');
+        setFiles(list.filter((file): file is string => typeof file === 'string' && !file.includes('/') && !file.includes('\\') && /\.gpx$/i.test(file)));
+      })
+      .catch(reason => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : 'Route library unavailable.'); });
+    return () => controller.abort();
+  }, []);
 
-    (async () => {
-      const files = await fetchDataListing();
-      if (cancelled) return;
-      setDataFiles(files);
-      // Option A: don't preselect any file (forces user to choose)
-      setSelectedSample('');
-      // Option B (uncomment if you want the first filename preselected but still require clicking "Load"):
-      // setSelectedSample(files.length ? files[0] : '');
-    })();
-
-    return () => { cancelled = true; };
-  }, [isProcessing]);
-
-  const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files.length > 0) {
-      onFileSelect(e.target.files[0]);
-    }
+  const selectFile = (file?: File) => {
+    if (!file || busy) return;
+    if (!/\.gpx$/i.test(file.name)) { setError('Choose a .gpx file.'); return; }
+    setError(''); onFileSelect(file);
   };
 
-  const handleSampleLoad = async () => {
-    if (!selectedSample) return;
-    setLoadingSample(true);
+  const loadSample = async () => {
+    if (!sample || busy) return;
+    setLoading(true); setError('');
     try {
-      const candidates = [
-        `/data/${encodeURIComponent(selectedSample)}`,
-        `${window.location.origin}/data/${encodeURIComponent(selectedSample)}`,
-        `${process.env.PUBLIC_URL || ''}/data/${encodeURIComponent(selectedSample)}`,
-        `./data/${encodeURIComponent(selectedSample)}`
-      ];
-
-      let blob: Blob | null = null;
-      for (const url of candidates) {
-        try {
-          const response = await fetch(url);
-          if (!response.ok) continue;
-          blob = await response.blob();
-          break;
-        } catch (err) {
-          continue;
-        }
-      }
-
-      if (!blob) throw new Error('File not found in any candidate path');
-
-      const mime = blob.type || 'application/gpx+xml';
-      const file = new File([blob], selectedSample, { type: mime });
-      onFileSelect(file);
-    } catch (e) {
-      alert(`Could not load ${selectedSample}. Ensure the file exists in the /data/ folder and is served by your dev server or production hosting.`);
-      console.error(e);
-    } finally {
-      setLoadingSample(false);
-    }
+      const response = await fetch(`${import.meta.env.BASE_URL}data/${encodeURIComponent(sample)}`, { signal: AbortSignal.timeout(15000) });
+      if (!response.ok) throw new Error('Could not load this route. Please try again.');
+      onFileSelect(new File([await response.blob()], sample, { type: 'application/gpx+xml' }));
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not load route.'); }
+    finally { setLoading(false); }
   };
 
   return (
-    <div className="w-full max-w-2xl mx-auto p-8 animate-fade-in">
-      {/* Drag & Drop Area */}
-      <div className="relative border-2 border-dashed border-slate-600 rounded-2xl p-12 text-center hover:border-blue-500 transition-colors bg-slate-800/50 mb-10 group">
-        <input
-          type="file"
-          accept=".gpx"
-          onChange={handleFileChange}
-          disabled={isProcessing}
-          className="absolute inset-0 w-full h-full opacity-0 cursor-pointer disabled:cursor-not-allowed z-10"
-        />
-        <div className="flex flex-col items-center justify-center space-y-4 group-hover:scale-105 transition-transform duration-300">
-          <div className="p-5 bg-slate-700/50 rounded-full group-hover:bg-blue-600/20 transition-colors">
-            <UploadCloud className="w-12 h-12 text-blue-400" />
-          </div>
-          <div>
-            <h3 className="text-2xl font-bold text-white">
-              {isProcessing ? 'Processing GPX...' : 'Upload GPX File'}
-            </h3>
-            <p className="text-slate-400 mt-2 text-sm">
-              Click to browse or drag and drop your track here.
-            </p>
-          </div>
+    <div className="w-full max-w-2xl">
+      <div className={`upload-zone ${dragging ? 'is-dragging' : ''}`}
+        onDragOver={event => { event.preventDefault(); if (!busy) setDragging(true); }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={event => { event.preventDefault(); setDragging(false); selectFile(event.dataTransfer.files[0]); }}>
+        <Upload className="text-emerald-400 mb-5" size={32} strokeWidth={1.5} />
+        <h3 className="text-xl font-semibold">Your route. Your race.</h3>
+        <button type="button" className="primary-button mt-6" onClick={() => inputRef.current?.click()} disabled={busy}>
+          <Upload size={17} /> {busy ? 'Reading route...' : 'Import GPX'}
+        </button>
+        <input ref={inputRef} type="file" aria-label="Import GPX file" accept=".gpx" className="sr-only" disabled={busy} onChange={event => { selectFile(event.target.files?.[0]); event.target.value = ''; }} />
+      </div>
+      <div className="mt-8">
+        <label htmlFor="sample-route" className="field-label flex gap-2 items-center"><Route size={16} /> Route library</label>
+        <div className="flex gap-3">
+          <select id="sample-route" value={sample} onChange={event => setSample(event.target.value)} disabled={busy} className="min-w-0 flex-1">
+            <option value="">Select a route</option>
+            {files.map(file => <option key={file} value={file}>{file.replace(/\.gpx$/i, '')}</option>)}
+          </select>
+          <button type="button" className="icon-button" title="Load route" aria-label="Load route" disabled={!sample || busy} onClick={loadSample}><ArrowRight size={20} /></button>
         </div>
       </div>
-
-      {/* Data Folder Loader */}
-      <div className="border-t border-slate-700 pt-8">
-        <h4 className="text-slate-400 font-bold uppercase text-xs tracking-wider mb-4 flex items-center gap-2">
-          <FolderOpen className="w-4 h-4 text-orange-400" /> Load from Project Data Folder
-        </h4>
-
-        <div className="bg-slate-800/80 p-6 rounded-2xl border border-slate-700 shadow-xl">
-          <div className="flex flex-col sm:flex-row gap-4">
-            <div className="relative flex-1">
-              <select
-                value={selectedSample}
-                onChange={(e) => setSelectedSample(e.target.value)}
-                className="w-full appearance-none bg-slate-900 border border-slate-600 rounded-xl px-4 py-3.5 pr-10 text-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none cursor-pointer hover:bg-slate-900/80 transition-colors font-medium"
-              >
-                <option value="" disabled>Select a route...</option>
-                {dataFiles.length === 0 ? (
-                  <option value="" disabled>No files found in /data/</option>
-                ) : (
-                  dataFiles.map(file => (
-                    <option key={file} value={file}>
-                      {file}
-                    </option>
-                  ))
-                )}
-              </select>
-              <div className="absolute inset-y-0 right-0 flex items-center px-4 pointer-events-none text-slate-400">
-                <ChevronDown className="w-4 h-4" />
-              </div>
-            </div>
-
-            <button
-              onClick={handleSampleLoad}
-              disabled={!selectedSample || isProcessing || loadingSample}
-              className="bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed text-white px-8 py-3.5 rounded-xl font-bold transition-all shadow-lg shadow-blue-900/20 flex items-center justify-center gap-2 min-w-[140px]"
-            >
-              {loadingSample ? (
-                <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-              ) : (
-                <>
-                  <span>Load</span>
-                  <CheckCircle2 className="w-4 h-4" />
-                </>
-              )}
-            </button>
-          </div>
-          <p className="text-[11px] text-slate-500 mt-3 text-center">
-            Select a file to load directly from the <code>data/</code> directory.
-          </p>
-        </div>
-      </div>
+      {error && <p role="alert" className="error-message mt-4">{error}</p>}
     </div>
   );
 };

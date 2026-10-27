@@ -1,50 +1,141 @@
-# Race Planner Pro 🏃‍♂️⛰️
+# Race Planner
 
-**The ultimate strategic tool for trail runners and endurance athletes.**
+Planificador de carreras a partir de un recorrido GPX y un tiempo objetivo.
+Calcula distancia, desnivel, sectores, ritmos en movimiento y pasos acumulados,
+incluyendo las paradas en avituallamientos. Funciona en el navegador, sin cuentas,
+backend, claves de API ni dependencia de un modelo de IA.
 
-Race Planner Pro transforms a standard GPX file into a professional-grade race strategy. Unlike basic calculators, it uses a **Bio-Metric Physics Engine** to generate realistic pacing plans based on terrain difficulty, physiological fatigue, and course technicality.
+**El resultado distribuye tu objetivo; no predice si eres capaz de conseguirlo.**
 
-## 🧠 How It Works (The Engine)
+## Arranque
 
-The app utilizes a sophisticated algorithm inspired by metabolic cost research (Minetti et al.):
+Requisitos: Node.js 22.16 o superior y npm. Versiones recomendadas: Node 22 LTS
+y un navegador actualizado basado en Chromium, Firefox o Safari.
 
-*   **Terrain Physics:** Calculates the exact energy cost of every meter. It understands that while -5% gradient is free speed, -20% requires "braking" which costs energy and time.
-*   **Technicality Penalty:** Detects jagged, technical terrain. If a "flat" sector has high vertical oscillation (constant up/down), the engine penalizes the pace.
-*   **Smart Fatigue Modeling:** Simulates glycogen depletion and muscular fatigue (eccentric load from downhills) to realistically decay your efficiency over the race duration.
-*   **Strategic Pacing Arc:** Enforces a "Pro" strategy:
-    1.  **Conservative Start:** Holds back effort in the first 10% to spare glycogen.
-    2.  **Mid-Race Attack:** Increases intensity during the "flow state" miles.
-    3.  **Grit Finish:** Models physiological drift but locks in a mental push for the final kilometers.
+```sh
+npm ci
+npm run dev
+```
 
-## 📊 Key Features
+Abre la URL que imprime Vite, normalmente <http://localhost:3000>.
+Si el puerto esta ocupado, Vite selecciona otro y lo muestra en la terminal.
 
-### 1. Advanced Terrain Analysis
-*   **Pro Elevation Profile:** Dynamic coloring based on 7 levels of difficulty (Deep Teal for steep descents → Rich Red for vertical walls).
-*   **Map Visualizer:** Interactive map with data overlays. Color the track by **Gradient**, **Target Pace**, **Time Bank**, or **Fatigue Level**.
+## Uso
 
-### 2. Race Intelligence
-*   **Course DNA:** Instant metrics on Vertical Density (m/km), Runnability %, and Steepness %.
-*   **Key Moments:** Automatically identifies "The Summit" (max elevation), "The Crux" (steepest section), and "The Grind" (longest continuous climb).
-*   **Split Strategy:** Visualizes negative vs. positive split strategy.
+1. Importa o arrastra un archivo `.gpx`, o selecciona uno de los 16 recorridos incluidos.
+2. Configura unidades, tiempo final, longitud de sector y paradas. La fecha es opcional.
+3. En **Course**, revisa el perfil, el mapa y el analisis del recorrido.
+4. En **Splits**, consulta, ordena o simplifica la tabla; exportala a CSV o PNG.
+5. En **Strategy**, revisa ritmo, reparto de pendientes, variacion y tiempo ganado/perdido.
+6. Usa **Edit plan** para recalcular sin importar de nuevo el GPX.
+7. Exporta **Plan file** para conservar el GPX original y los ajustes en un JSON portable.
+   Puedes recuperarlo con **Open plan**.
 
-### 3. Strategic Charts
-*   **Time Bank:** The most critical chart for racing. It shows exactly where you should be "ahead" or "behind" the average clock time, preventing panic on climbs.
-*   **Pace Variance:** Visualizes how many seconds +/- per km you should deviate from your average pace.
+El ultimo plan se guarda en este navegador. **Resume last plan** lo vuelve a
+calcular con el motor actual. **Forget saved plan** borra la copia del navegador;
+**New race** inicia otro recorrido sin borrar esa copia. Si el almacenamiento
+esta lleno o deshabilitado, la app avisa y puedes exportar el JSON.
+El guardado local no sustituye una copia de seguridad.
 
-### 4. Actionable Sector Breakdown
-*   **Dynamic Splits:** Break the race into 500m, 1km, or 1mi sectors.
-*   **Aid Station Management:** Input aid station locations and stop times. The algorithm recalculates moving pace to ensure you still hit your goal time.
-*   **Export:** Download a **Visual Cheat Sheet (PNG)** for your phone or a **CSV** for detailed analysis.
+## Que Calcula
 
-## 🚀 How To Use
+- Distancia horizontal geodesica mediante Haversine, despues de filtrar posiciones
+  a menos de 1 m del ultimo punto conservado.
+- Altitudes suavizadas con una ventana de tres puntos, sin modificar los originales.
+- Ascenso y descenso acumulados sobre esas altitudes; no sobre un modelo de terreno externo.
+- Sectores con limites interpolados: no se pierden distancia ni desnivel al partirlos.
+- Coste relativo del terreno integrado entre puntos consecutivos. Una subida y una
+  bajada dentro del mismo sector no desaparecen por tener pendiente media cero.
+- Reparto normalizado del tiempo disponible en movimiento, mas cada parada una sola vez.
+  El ultimo paso acumulado coincide con el objetivo final.
+- Ritmo en movimiento separado del ritmo total, que incluye paradas.
+- Distribucion de pendientes ponderada por distancia, no por cantidad de puntos GPS.
 
-1.  **Upload:** Drag & drop your `.gpx` file (or load a sample from the Data folder).
-2.  **Configure:**
-    *   Set your **Target Finish Time**.
-    *   Choose **Metric** (km/m) or **Imperial** (mi/ft).
-    *   Add **Aid Stations** (Distance + Expected Stop Time).
-3.  **Analyze:** Use the dashboard to memorize key climbs and pace targets. Hover over charts to see the exact location on the map.
-4.  **Export:** Print your plan or save the Cheat Sheet image.
+El modelo usa una curva de coste de carrera basada en Minetti y una estrategia
+heuristica de esfuerzo. **No mide VO2max, agotamiento, tecnicidad, estado del suelo,
+nutricion ni riesgo medico.** La capa *Effort progress* es la fraccion acumulada
+de esfuerzo estimado, no una medicion fisiologica de fatiga.
 
----
-*Built for athletes who want to leave nothing to chance.*
+Las formulas, constantes, invariantes y decisiones estan en [TECHNICAL_GUIDE.md](TECHNICAL_GUIDE.md).
+
+## Archivos Admitidos
+
+GPX con un recorrido continuo, al menos dos puntos utilizables y altitud numerica
+en cada punto. Acepta puntos `trkpt` y, si no hay track, `rtept`, con namespaces.
+Limites: 20 MB por GPX y 200.000 puntos de entrada.
+
+Se rechazan XML rotos, coordenadas invalidas, altitudes ausentes y GPX con multiples
+segmentos/rutas, para no inventar conexiones o desniveles. Exporta un unico
+recorrido continuo desde tu editor GPS cuando sea necesario.
+
+La distancia puede diferir de la oficial por precision GPS, muestreo y filtrado.
+El desnivel depende mucho de la fuente de alturas y de su ruido. Comprueba los
+datos con la organizacion y no uses esta app como herramienta de navegacion o seguridad.
+
+## Red Y Privacidad
+
+El GPX y los calculos se procesan localmente. No hay analitica ni envio del
+archivo a un servicio de IA. La copia local y el JSON exportado contienen el
+recorrido completo: tratarlos como informacion de ubicacion personal.
+
+Servicios externos usados:
+
+| Servicio | Datos y comportamiento |
+| --- | --- |
+| OpenStreetMap | El mapa solicita teselas de la zona visible; el proveedor recibe IP y zona consultada. |
+| Open-Meteo | Solo al indicar fecha: coordenadas de salida y fecha. Timeout de 5 s; si falla, el plan sigue disponible. |
+| Google Fonts | Descarga opcional de IBM Plex; hay fuentes de reserva locales. |
+
+La prevision solo se solicita desde hoy hasta 15 dias despues, segun el calendario
+del navegador. Fechas lejanas/pasadas o errores del proveedor se muestran como
+prevision no disponible. El tiempo meteorologico no modifica los ritmos.
+La app no es una PWA ni garantiza funcionamiento offline: los calculos no usan
+red, pero cargar la app, las teselas, las fuentes y la prevision puede necesitarla.
+
+## Verificacion
+
+```sh
+npm run typecheck
+npm test
+npm run build
+npx playwright install chromium
+npm run test:e2e
+npm audit
+```
+
+- TypeScript en modo estricto; el build comprueba tipos antes de generar archivos.
+- Pruebas unitarias e integracion con los 16 GPX incluidos.
+- Playwright en escritorio y movil: configuracion, validacion, mapa, graficos,
+  cambio de unidades, exportaciones CSV/JSON y restauracion del plan.
+- Capturas y trazas de fallos bajo `test-results/`, excluidas de Git.
+- GitHub Actions ejecuta estas comprobaciones en cada push y pull request.
+
+## Publicacion
+
+```sh
+npm ci
+npm run build
+npm run preview
+```
+
+Publica **todo** el contenido de `dist/` en un hosting estatico con HTTPS.
+`base: './'` permite servirlo bajo una subcarpeta; no se necesita configurar rutas
+de servidor porque no hay navegacion por URLs internas. No abras `dist/index.html`
+directamente mediante `file://`: sirve los archivos por HTTP.
+
+Conserva `dist/data/` y su manifiesto `index.json` para la biblioteca de recorridos.
+Al actualizar, sustituye el HTML y los assets juntos; evita que una cache conserve
+HTML viejo que apunte a chunks eliminados. No subas archivos `.env` ni claves.
+
+## Mantenimiento
+
+No se puede garantizar que un navegador o proveedor externo funcione para siempre.
+La base para mantener esta app es el lockfile, las pruebas y una superficie pequena:
+React, TypeScript, Vite, Recharts y Leaflet; estilos compilados, sin Tailwind por CDN.
+
+Antes de actualizar dependencias: `npm ci`, las comprobaciones anteriores y
+revision visual de las capturas. Revisa periodicamente `npm audit`, las politicas
+de [teselas de OpenStreetMap](https://operations.osmfoundation.org/policies/tiles/)
+y las condiciones de [Open-Meteo](https://open-meteo.com/en/terms).
+Las teselas publicas de OSM no tienen SLA y no son un servicio de descarga masiva;
+para trafico elevado utiliza un proveedor apropiado.

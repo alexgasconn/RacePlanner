@@ -4,7 +4,7 @@ import { PlannedSector, UnitSystem } from '../types';
 import { ArrowUpRight, ArrowDownRight, Minus, ArrowRight, ChevronUp, ChevronDown, ChevronsUpDown, Droplets, LayoutList, Table2, Download, FileSpreadsheet, Image as ImageIcon } from 'lucide-react';
 import { formatDuration } from '../utils/geoUtils';
 import { formatDistance, formatElevation, formatPace } from '../utils/unitUtils';
-import html2canvas from 'html2canvas';
+import { downloadText } from '../utils/planStorage';
 
 interface SectorListProps {
   sectors: PlannedSector[];
@@ -66,8 +66,12 @@ const SectorList: React.FC<SectorListProps> = ({ sectors, units }) => {
       tableContainerRef.current.style.overflow = 'visible';
 
       try {
+          const { default: html2canvas } = await import('html2canvas');
           const canvas = await html2canvas(tableContainerRef.current, {
-              backgroundColor: '#0f172a', 
+              backgroundColor: '#141416',
+              width: tableContainerRef.current.scrollWidth,
+              height: tableContainerRef.current.scrollHeight,
+              windowWidth: Math.max(window.innerWidth, tableContainerRef.current.scrollWidth),
               scale: 2, 
               logging: false,
               useCORS: true
@@ -92,8 +96,8 @@ const SectorList: React.FC<SectorListProps> = ({ sectors, units }) => {
 
   const handleDownloadCSV = () => {
       const headers = simpleMode 
-        ? ['ID', 'Start', 'End', 'Net Elevation', 'Pace', 'Accumulated Time']
-        : ['ID', 'Start', 'End', 'Gain', 'Loss', 'Grade', 'Duration', 'Pace', 'Accumulated Time'];
+        ? ['ID', `Start (${units === 'metric' ? 'km' : 'mi'})`, `End (${units === 'metric' ? 'km' : 'mi'})`, `Net elevation (${units === 'metric' ? 'm' : 'ft'})`, 'Moving pace', 'Accumulated Time']
+        : ['ID', `Start (${units === 'metric' ? 'km' : 'mi'})`, `End (${units === 'metric' ? 'km' : 'mi'})`, `Gain (${units === 'metric' ? 'm' : 'ft'})`, `Loss (${units === 'metric' ? 'm' : 'ft'})`, 'Grade (%)', 'Elapsed duration', 'Moving pace', 'Stop (seconds)', 'Accumulated Time'];
       
       const rows = sortedSectors.map(s => {
           const start = formatDistance(s.startDist, units);
@@ -109,7 +113,7 @@ const SectorList: React.FC<SectorListProps> = ({ sectors, units }) => {
               const loss = formatElevation(s.elevationLoss, units);
               const grade = s.avgGradient.toFixed(1);
               const dur = formatDuration(s.targetDurationSeconds);
-              return [s.id, start, end, gain, loss, grade, dur, pace, accum];
+              return [s.id, start, end, gain, loss, grade, dur, pace, s.stopDurationSeconds ?? 0, accum];
           }
       });
 
@@ -118,11 +122,7 @@ const SectorList: React.FC<SectorListProps> = ({ sectors, units }) => {
           ...rows.map(row => row.join(','))
       ].join('\n');
 
-      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-      const link = document.createElement('a');
-      link.href = URL.createObjectURL(blob);
-      link.download = 'race_plan_data.csv';
-      link.click();
+      downloadText('race_plan_data.csv', csvContent, 'text/csv;charset=utf-8;');
   };
 
   const sortedSectors = useMemo(() => {
@@ -153,9 +153,9 @@ const SectorList: React.FC<SectorListProps> = ({ sectors, units }) => {
   const SortHeader: React.FC<{ label: string; id: SortKey; align?: 'left' | 'center' | 'right' }> = ({ label, id, align = 'right' }) => (
     <th 
       className={`px-6 py-5 bg-slate-900/90 backdrop-blur cursor-pointer hover:bg-slate-800 transition-colors select-none ${align === 'right' ? 'text-right' : align === 'center' ? 'text-center' : 'text-left'}`}
-      onClick={() => handleSort(id)}
+      aria-sort={sortKey === id ? sortDirection === 'asc' ? 'ascending' : 'descending' : 'none'}
     >
-      <div className={`flex items-center gap-2 ${align === 'right' ? 'justify-end' : align === 'center' ? 'justify-center' : 'justify-start'}`}>
+      <button type="button" onClick={() => handleSort(id)} className={`flex items-center gap-2 ${align === 'right' ? 'justify-end' : align === 'center' ? 'justify-center' : 'justify-start'}`}>
         <span className="text-slate-200 font-bold text-base tracking-wide uppercase">{label}</span>
         <span className="text-blue-500">
           {sortKey === id ? (
@@ -164,7 +164,7 @@ const SectorList: React.FC<SectorListProps> = ({ sectors, units }) => {
             <ChevronsUpDown className="w-5 h-5 opacity-30 hover:opacity-100" />
           )}
         </span>
-      </div>
+      </button>
     </th>
   );
 
@@ -289,7 +289,7 @@ const SectorList: React.FC<SectorListProps> = ({ sectors, units }) => {
 
                       <td className="px-6 py-5 text-right font-mono text-blue-100 text-xl font-medium">
                         {formatDuration(sector.targetDurationSeconds)}
-                        {sector.hasAidStation && <div className="text-xs text-blue-400 mt-1 font-bold">+Stop</div>}
+                        {sector.hasAidStation && <div className="text-xs text-blue-400 mt-1">{sector.stopDurationSeconds}s stop included</div>}
                       </td>
                     </>
                   )}

@@ -14,7 +14,7 @@ export const getDistanceFromLatLonInMeters = (lat1: number, lon1: number, lat2: 
     Math.sin(dLat / 2) * Math.sin(dLat / 2) +
     Math.cos(deg2rad(lat1)) * Math.cos(deg2rad(lat2)) *
     Math.sin(dLon / 2) * Math.sin(dLon / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    const c = 2 * Math.atan2(Math.sqrt(Math.min(1, a)), Math.sqrt(Math.max(0, 1 - a)));
   return R * c;
 };
 
@@ -43,7 +43,7 @@ const filterNoisyPoints = (points: GPXPoint[], minDistanceMeters: number = 8): G
 const smoothElevation = (points: GPXPoint[]): GPXPoint[] => {
     if (points.length < 3) return points;
     
-    const smoothed = [...points];
+    const smoothed = points.map(point => ({ ...point }));
     
     // We skip first and last index for the window
     for (let i = 1; i < points.length - 1; i++) {
@@ -79,46 +79,58 @@ const recalculateDistances = (points: GPXPoint[]): GPXPoint[] => {
 export const parseGPXRaw = async (fileContent: string): Promise<{ points: GPXPoint[], stats: TrackStats }> => {
   const parser = new DOMParser();
   const xmlDoc = parser.parseFromString(fileContent, "text/xml");
-  const trkpts = xmlDoc.getElementsByTagName("trkpt");
+    if (xmlDoc.getElementsByTagName('parsererror').length || xmlDoc.documentElement.localName !== 'gpx') {
+        throw new Error('Invalid GPX XML.');
+    }
+    const segments = xmlDoc.getElementsByTagNameNS('*', 'trkseg');
+    if (segments.length > 1 || xmlDoc.getElementsByTagNameNS('*', 'rte').length > 1) {
+        throw new Error('This GPX contains multiple segments or routes. Export a single continuous route.');
+    }
+    const trackPoints = xmlDoc.getElementsByTagNameNS('*', 'trkpt');
+    const trkpts = trackPoints.length ? trackPoints : xmlDoc.getElementsByTagNameNS('*', 'rtept');
 
   // Extract Name and clean it up
-  const nameNode = xmlDoc.getElementsByTagName("name")[0];
+    const nameNode = xmlDoc.getElementsByTagNameNS('*', 'name')[0];
   let trackName = nameNode ? nameNode.textContent || "Unknown Route" : "Unknown Route";
   // Clean up: Replace hyphens/underscores with spaces, trim
   trackName = trackName.replace(/[-_]/g, ' ').replace(/\.gpx$/i, '').trim(); 
 
-  if (trkpts.length === 0) throw new Error("No track points found in GPX file.");
+    if (trkpts.length < 2) throw new Error('At least two route points are required.');
+    if (trkpts.length > 200000) throw new Error('This route exceeds the 200,000 point limit.');
 
   let rawPoints: GPXPoint[] = [];
 
   // 1. Basic Extraction
   for (let i = 0; i < trkpts.length; i++) {
     const pt = trkpts[i];
+        const latText = pt.getAttribute('lat');
+        const lonText = pt.getAttribute('lon');
+        const lat = latText?.trim() ? Number(latText) : NaN;
+        const lon = lonText?.trim() ? Number(lonText) : NaN;
+        const elevationText = pt.getElementsByTagNameNS('*', 'ele')[0]?.textContent;
+        const ele = elevationText?.trim() ? Number(elevationText) : NaN;
+        if (!Number.isFinite(lat) || Math.abs(lat) > 90 || !Number.isFinite(lon) || Math.abs(lon) > 180) {
+            throw new Error(`Invalid coordinates at point ${i + 1}.`);
+        }
+        if (!Number.isFinite(ele)) throw new Error(`Missing or invalid elevation at point ${i + 1}.`);
+        const timeText = pt.getElementsByTagNameNS('*', 'time')[0]?.textContent;
+        const time = timeText ? new Date(timeText) : undefined;
     rawPoints.push({
-      lat: parseFloat(pt.getAttribute("lat") || "0"),
-      lon: parseFloat(pt.getAttribute("lon") || "0"),
-      ele: parseFloat(pt.getElementsByTagName("ele")[0]?.textContent || "0"),
-      time: pt.getElementsByTagName("time")[0]?.textContent ? new Date(pt.getElementsByTagName("time")[0]?.textContent!) : undefined,
+            lat,
+            lon,
+            ele,
+            time: time && Number.isFinite(time.getTime()) ? time : undefined,
       distFromStart: 0 // placeholder
     });
   }
 
   // --- LOGGING & OPTIMIZATION ---
-  const originalCount = rawPoints.length;
-  console.log(`%c[GPX] Original Points: ${originalCount}`, "color: #fbbf24; font-weight: bold; font-size: 12px;");
-  
-  if (originalCount > 5000) {
-      console.warn(`%c[GPX] High point count detected. Downsampling by 50% for performance...`, "color: #f87171;");
-      // Keep first, last, and every even index
-      rawPoints = rawPoints.filter((_, i) => i === 0 || i === rawPoints.length - 1 || i % 2 === 0);
-  }
-
   // 2. Apply Smoothing Pipeline
-  const spatiallyFiltered = filterNoisyPoints(rawPoints, 8.0); // 8 meter threshold
+    const spatiallyFiltered = filterNoisyPoints(rawPoints, 1.0);
   const elevationSmoothed = smoothElevation(spatiallyFiltered);
   const points = recalculateDistances(elevationSmoothed);
 
-  console.log(`%c[GPX] Final Analysis Points: ${points.length}`, "color: #34d399; font-weight: bold; font-size: 12px;");
+    if (points[points.length - 1].distFromStart < 1) throw new Error('The route has no usable distance.');
 
   // 3. Stats Calculation
   let totalGain = 0;
@@ -165,6 +177,8 @@ const getInterpolatedPoint = (p1: GPXPoint, p2: GPXPoint, targetDist: number): G
 };
 
 export const generateSectors = (points: GPXPoint[], sectorSize: number): Sector[] => {
+    if (!Number.isFinite(sectorSize) || sectorSize <= 0) throw new Error('Sector size must be positive.');
+    if (points.length < 2) return [];
   const sectors: Sector[] = [];
   const totalDist = points[points.length - 1].distFromStart;
   const numSectors = Math.ceil(totalDist / sectorSize);
@@ -181,7 +195,7 @@ export const generateSectors = (points: GPXPoint[], sectorSize: number): Sector[
           currentPIdx++;
       }
       
-      if (Math.abs(points[currentPIdx].distFromStart - startDist) < 0.1) {
+    if (Math.abs(points[currentPIdx].distFromStart - startDist) < 1e-8) {
            sectorPoints.push(points[currentPIdx]);
       } else if (currentPIdx < points.length - 1) {
            sectorPoints.push(getInterpolatedPoint(points[currentPIdx], points[currentPIdx+1], startDist));
@@ -197,7 +211,7 @@ export const generateSectors = (points: GPXPoint[], sectorSize: number): Sector[
       }
 
       if (scanIdx < points.length && scanIdx > 0) {
-           if (Math.abs(points[scanIdx].distFromStart - endDist) < 0.1) {
+           if (Math.abs(points[scanIdx].distFromStart - endDist) < 1e-8) {
                 sectorPoints.push(points[scanIdx]);
            } else {
                 sectorPoints.push(getInterpolatedPoint(points[scanIdx-1], points[scanIdx], endDist));
@@ -247,26 +261,10 @@ export const generateSectors = (points: GPXPoint[], sectorSize: number): Sector[
 // --- PROFESSIONAL PACING ENGINE (BIO-METRIC) ---
 
 const getMetabolicCost = (grad: number): number => {
-    // Minetti-based cost function approximated for trail running
-    if (grad >= 0) {
-        // Uphill: 1 + 3.0x + 12x^2
-        return 1 + (grad * 3.0) + (grad * grad * 12);
-    } else {
-        // Downhill: Optimized for controlled descent
-        const g = Math.abs(grad);
-        if (g < 0.15) return 1 - (g * 2.0); // Efficient
-        if (g < 0.25) return 0.7 + (g - 0.15) * 1.5; // Braking
-        return 0.85 + (g - 0.25) * 3.0; // Extreme braking
-    }
-};
-
-const getTechnicalityPenalty = (s: Sector): number => {
-    const dist = s.endDist - s.startDist;
-    if (dist === 0) return 0;
-    const oscillation = (s.elevationGain + s.elevationLoss) / dist;
-    const netGrade = Math.abs(s.avgGradient / 100);
-    const noise = Math.max(0, oscillation - netGrade);
-    return noise * 0.5; 
+    const grade = Math.max(-0.45, Math.min(0.45, grad));
+    const cost = 155.4 * grade ** 5 - 30.4 * grade ** 4 - 43.3 * grade ** 3
+      + 46.3 * grade ** 2 + 19.5 * grade + 3.6;
+    return Math.max(0.5, Math.min(6, cost / 3.6));
 };
 
 export const calculateRacePlan = (
@@ -277,6 +275,13 @@ export const calculateRacePlan = (
 ): PlannedSector[] => {
   
   if (sectors.length === 0) return [];
+    if (!Number.isFinite(targetTimeSeconds) || targetTimeSeconds <= 0) throw new Error('Target time must be positive.');
+    sectors.forEach((sector, index) => {
+        if (!Number.isFinite(sector.endDist) || !Number.isFinite(sector.startDist) || sector.endDist <= sector.startDist ||
+                Math.abs(sector.startDist - (index ? sectors[index - 1].endDist : 0)) > 1e-6) {
+            throw new Error('Sectors must form a continuous route with positive lengths.');
+        }
+    });
 
   // 1. Handle Aid Stations
   let totalStoppedTime = 0;
@@ -284,20 +289,26 @@ export const calculateRacePlan = (
      distMeters: units === 'metric' ? s.distanceFromStart * 1000 : (s.distanceFromStart / KM_TO_MILES) * 1000,
      penalty: s.penaltySeconds
   }));
+    const routeDistance = sectors[sectors.length - 1].endDist;
+    if (aidStationMeters.some(station => !Number.isFinite(station.distMeters) || station.distMeters < 0 ||
+            station.distMeters > routeDistance + 1e-6 || !Number.isFinite(station.penalty) || station.penalty < 0)) {
+        throw new Error('Aid stations must be on the route and have a non-negative stop time.');
+    }
+      aidStationMeters.forEach(station => { station.distMeters = Math.min(routeDistance, station.distMeters); });
   
   const stationAssignments: Record<number, number> = {};
   sectors.forEach(s => {
       aidStationMeters.forEach(as => {
-          if (as.distMeters > s.startDist && as.distMeters <= s.endDist) {
+          if ((as.distMeters > s.startDist || (s.startDist === 0 && as.distMeters === 0)) && as.distMeters <= s.endDist) {
               stationAssignments[s.id] = (stationAssignments[s.id] || 0) + as.penalty;
               totalStoppedTime += as.penalty;
           }
       });
   });
 
-  const runBudget = Math.max(0, targetTimeSeconds - totalStoppedTime);
+    if (totalStoppedTime >= targetTimeSeconds) throw new Error('Target time must exceed total stop time.');
+    const runBudget = targetTimeSeconds - totalStoppedTime;
   const totalDist = sectors[sectors.length - 1].endDist;
-  const avgPacePerMeter = runBudget / totalDist;
 
   // 2. PASS 1: Calculate "Raw Effort Units" based on Terrain
   
@@ -305,19 +316,15 @@ export const calculateRacePlan = (
   
   const analyzedSectors = sectors.map(s => {
       const dist = s.endDist - s.startDist;
-      const gradFraction = s.avgGradient / 100;
-      
-      let costMultiplier = getMetabolicCost(gradFraction);
-      const techPenalty = getTechnicalityPenalty(s);
-      costMultiplier += techPenalty;
-
-      // Altitude penalty
-      if (s.minEle > 2000) {
-          costMultiplier += (s.minEle - 2000) / 10000;
-      }
-      
-      // Base Effort = Distance * Difficulty
-      const effortUnits = dist * costMultiplier;
+            let effortUnits = 0;
+            for (let pointIndex = 1; pointIndex < s.points.length; pointIndex++) {
+                const previous = s.points[pointIndex - 1];
+                const current = s.points[pointIndex];
+                const length = current.distFromStart - previous.distFromStart;
+                if (length > 0) effortUnits += length * getMetabolicCost((current.ele - previous.ele) / length);
+            }
+            if (!Number.isFinite(effortUnits) || effortUnits <= 0) throw new Error('Invalid sector geometry.');
+            const costMultiplier = effortUnits / dist;
       totalEffortUnits += effortUnits;
 
       return { ...s, dist, costMultiplier, effortUnits };
@@ -404,38 +411,14 @@ export const calculateRacePlan = (
   const totalAllocatedWeight = weightedSectors.reduce((sum, sec) => sum + sec.allocatedWeight, 0);
   let accumulatedTime = 0;
 
-  return weightedSectors.map((s, _, allSectors) => {
+    return weightedSectors.map((s, index) => {
       // Normalize
       const weightRatio = s.allocatedWeight / totalAllocatedWeight;
-      let sectorRunTime = runBudget * weightRatio;
-
-      // --- SAFETY CLAMP ---
-      // Prevent singularities (infinite pace) on short/flat sectors due to floating point math
-      const distMeters = s.dist;
-      // Handle edge case of 0 distance sector
-      if (distMeters < 1) {
-          return {
-             id: s.id, startDist: s.startDist, endDist: s.endDist, elevationGain: 0, elevationLoss: 0, 
-             avgGradient: 0, maxEle: s.maxEle, minEle: s.minEle, points: s.points, combinedElevationChange: 0,
-             targetDurationSeconds: 0, targetPaceSeconds: 0, accumulatedTimeSeconds: accumulatedTime, 
-             hasAidStation: false, fatigueLevel: 100
-          }
-      }
-
-      const calculatedPace = sectorRunTime / distMeters; // seconds per meter
-      const isExtremeTerrain = Math.abs(s.avgGradient) > 15;
-      
-      // If terrain is not extreme, we shouldn't be walking or sprinting wildly vs average
-      if (!isExtremeTerrain) {
-          const minPaceAllowed = avgPacePerMeter * 0.4; // 2.5x faster than avg max
-          const maxPaceAllowed = avgPacePerMeter * 3.0; // 3.0x slower than avg max
-          
-          if (calculatedPace < minPaceAllowed) sectorRunTime = minPaceAllowed * distMeters;
-          if (calculatedPace > maxPaceAllowed) sectorRunTime = maxPaceAllowed * distMeters;
-      }
+      const sectorRunTime = runBudget * weightRatio;
       
       const stopTime = stationAssignments[s.id] || 0;
-      const totalTime = sectorRunTime + stopTime;
+            const totalTime = index === weightedSectors.length - 1
+                ? targetTimeSeconds - accumulatedTime : sectorRunTime + stopTime;
       
       accumulatedTime += totalTime;
       
@@ -456,12 +439,14 @@ export const calculateRacePlan = (
           targetPaceSeconds: sectorRunTime / (s.dist / 1000), // Pace based on MOVING time
           accumulatedTimeSeconds: accumulatedTime,
           hasAidStation: stopTime > 0,
+          stopDurationSeconds: stopTime,
           fatigueLevel: visFatigue
       };
   });
 };
 
 export const formatDuration = (seconds: number): string => {
+    seconds = Number.isFinite(seconds) ? Math.max(0, Math.round(seconds)) : 0;
   const h = Math.floor(seconds / 3600);
   const m = Math.floor((seconds % 3600) / 60);
   const s = Math.floor(seconds % 60);

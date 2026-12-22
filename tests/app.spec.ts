@@ -6,6 +6,8 @@ async function loadRace(page: Page) {
   await page.getByLabel('Route library').selectOption('Bombers 2025.gpx');
   await page.getByRole('button', { name: 'Load route', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Set your finish line.' })).toBeVisible();
+  await expect(page.getByLabel('Sector length')).toHaveCount(0);
+  await expect(page.getByText('Automatic splits', { exact: true })).toBeVisible();
   await page.getByRole('spinbutton', { name: 'Hours', exact: true }).fill('0');
   await page.getByRole('spinbutton', { name: 'Minutes', exact: true }).fill('50');
   await page.getByRole('spinbutton', { name: 'Seconds', exact: true }).fill('0');
@@ -77,10 +79,60 @@ test('plan, explore, edit, export and resume a race', async ({ page }, info) => 
   await expect(page.getByRole('region', { name: 'Race summary' })).toContainText('/mi');
   await page.getByRole('button', { name: 'New race', exact: true }).click();
   await page.getByRole('button', { name: 'Forget saved plan', exact: true }).click();
-  await page.getByLabel('Open race plan file').setInputFiles(backupPath);
+  const legacyBackup = JSON.parse(await readFile(backupPath, 'utf8'));
+  legacyBackup.config.sectorSize = 250;
+  await page.getByLabel('Open race plan file').setInputFiles({
+    name: 'legacy-race-plan.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(legacyBackup)),
+  });
   await expect(page.getByRole('region', { name: 'Race summary' })).toContainText('/km');
+  await expect(page.getByRole('region', { name: 'Race summary' })).toContainText('21 planned splits');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   expect(errors).toEqual([]);
+});
+
+test('runner moves continuously across the visible course and supports pause, seek and finish', async ({ page }, info) => {
+  await loadRace(page);
+  await page.getByRole('button', { name: 'Generate race plan', exact: true }).click();
+  await page.getByRole('button', { name: 'Race simulation', exact: true }).click();
+  await expect(page.getByRole('img', { name: /Runner at 0\.00 km/ })).toBeVisible();
+  await page.clock.install();
+  const marker = page.getByTestId('runner-marker');
+  const location = () => marker.evaluate(element => {
+    if (!(element instanceof SVGGraphicsElement)) throw new Error('Runner must be an SVG element');
+    const matrix = element.transform.baseVal.consolidate()!.matrix;
+    return { x: matrix.e, y: matrix.f };
+  });
+  const start = await location();
+  await page.getByLabel('Playback speed').selectOption('60');
+  await page.getByRole('button', { name: 'Play simulation' }).click();
+  await page.clock.runFor(250);
+  const firstFrame = await location();
+  expect(Math.hypot(firstFrame.x - start.x, firstFrame.y - start.y)).toBeGreaterThan(1);
+  await page.clock.runFor(250);
+  const secondFrame = await location();
+  expect(Math.hypot(secondFrame.x - firstFrame.x, secondFrame.y - firstFrame.y)).toBeGreaterThan(1);
+  await page.getByRole('button', { name: 'Pause simulation' }).click();
+  const paused = await location();
+  const time = await page.getByLabel('Simulation progress').inputValue();
+  await page.clock.runFor(1000);
+  expect(await location()).toEqual(paused);
+  await expect(page.getByLabel('Simulation progress')).toHaveValue(time);
+  await page.getByRole('button', { name: 'Play simulation' }).click();
+  await page.getByLabel('Playback speed').selectOption('300');
+  await page.clock.runFor(250);
+  expect(await location()).not.toEqual(paused);
+  await page.getByRole('button', { name: 'Pause simulation' }).click();
+  await page.getByLabel('Simulation progress').fill('1500');
+  await expect(page.getByText('25:00 elapsed')).toBeVisible();
+  await page.screenshot({ path: info.outputPath('simulation.png'), fullPage: true });
+  await page.getByLabel('Simulation progress').fill('2999');
+  await page.getByRole('button', { name: 'Play simulation' }).click();
+  await page.clock.runFor(100);
+  await expect(page.getByText('FINISHED', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('Simulation progress')).toHaveValue('3000');
+  await expect(page.getByRole('button', { name: 'Play simulation' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Restart simulation' }).click();
+  expect(await location()).toEqual(start);
 });
 
 test('invalid inputs recover without losing the route', async ({ page }) => {

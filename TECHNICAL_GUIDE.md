@@ -89,6 +89,11 @@ dentro de un segmento. Las alturas muy ruidosas pueden inflar el desnivel.
 
 ## 2. Sectores
 
+La interfaz no permite elegir longitud. `selectSectorSize` selecciona la menor
+longitud de la serie 500 m, 1 km, 2 km, 5 km, 10 km, 20 km, 50 km, etc.
+que produce como maximo 30 sectores. Es independiente de las unidades de
+presentacion. Se recalcula tambien al restaurar copias antiguas.
+
 `generateSectors(points, sectorSize)` recibe metros. Rechaza tamanos no finitos
 o no positivos; una entrada de menos de dos puntos produce una lista vacia.
 
@@ -202,6 +207,25 @@ Las animaciones de dibujo de lineas se desactivan para evitar estados parciales.
 Leaflet se limpia al desmontar; un `ResizeObserver` ajusta el mapa sin temporizadores
 persistentes. Cambiar capa no reinicia voluntariamente el encuadre.
 
+### Simulacion Continua
+
+`simulationUtils` proyecta coordenadas sobre el espacio SVG ajustando sus
+extensiones reales y manteniendo la proporcion geografica. El trazado y el
+corredor usan la misma transformacion.
+
+La linea temporal conserva el presupuesto en movimiento de cada sector,
+pero lo reparte entre pares consecutivos de puntos segun su coste local de
+terreno. Inserta las paradas en su distancia real, interpolando puntos cuando
+es necesario. La posicion y la altura se interpolan dentro de cada intervalo;
+no se salta entre extremos de sectores. El ritmo actual procede del intervalo
+local y la media en movimiento excluye las paradas transcurridas.
+
+`requestAnimationFrame` calcula el avance desde el tiempo monotono real
+multiplicado por la velocidad elegida. No depende del numero de fotogramas
+renderizados. Cambiar de velocidad conserva la posicion y ocultar la pestana
+pausa la reproduccion para evitar saltos al volver. Al desmontar se cancela
+el fotograma pendiente. Es una proyeccion del plan, no telemetria GPS.
+
 ## 5. Persistencia Y Exportaciones
 
 Clave local: `raceplanner.last-plan.v1`. La estructura portable es:
@@ -222,8 +246,9 @@ Clave local: `raceplanner.last-plan.v1`. La estructura portable es:
 ```
 
 Se valida version, tipos y rangos basicos al leer; la geometria y el presupuesto
-se validan otra vez al recalcular. Las copias solo admiten sectores de al menos
-100 m, coherentes con los controles, para evitar generar millones de sectores.
+se validan otra vez al recalcular. Por compatibilidad se admite el campo historico
+`sectorSize` de al menos 100 m, pero se sustituye por la longitud automatica al
+construir el plan y se guarda el nuevo valor.
 Cambios incompatibles requieren migracion explicita o un nuevo numero de version.
 Los errores de cuota o politicas de almacenamiento se capturan.
 

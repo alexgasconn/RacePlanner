@@ -176,6 +176,17 @@ const getInterpolatedPoint = (p1: GPXPoint, p2: GPXPoint, targetDist: number): G
     };
 };
 
+export const selectSectorSize = (distanceMeters: number): number => {
+    if (!Number.isFinite(distanceMeters) || distanceMeters <= 0) throw new Error('Route distance must be positive.');
+    // Keep at most 30 splits, using round metric lengths regardless of display units.
+    for (let magnitude = 100; ; magnitude *= 10) {
+        for (const step of [1, 2, 5]) {
+            const size = magnitude * step;
+            if (size >= 500 && distanceMeters / size <= 30) return size;
+        }
+    }
+};
+
 export const generateSectors = (points: GPXPoint[], sectorSize: number): Sector[] => {
     if (!Number.isFinite(sectorSize) || sectorSize <= 0) throw new Error('Sector size must be positive.');
     if (points.length < 2) return [];
@@ -260,7 +271,7 @@ export const generateSectors = (points: GPXPoint[], sectorSize: number): Sector[
 
 // --- PROFESSIONAL PACING ENGINE (BIO-METRIC) ---
 
-const getMetabolicCost = (grad: number): number => {
+export const getMetabolicCost = (grad: number): number => {
     const grade = Math.max(-0.45, Math.min(0.45, grad));
     const cost = 155.4 * grade ** 5 - 30.4 * grade ** 4 - 43.3 * grade ** 3
       + 46.3 * grade ** 2 + 19.5 * grade + 3.6;

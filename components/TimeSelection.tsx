@@ -2,10 +2,10 @@ import React, { useState } from 'react';
 import { Play, Droplets, Trash2, Plus, ArrowLeft, Timer } from 'lucide-react';
 import { AidStation, RaceConfiguration, UnitSystem } from '../types';
 import { KM_TO_MILES, formatPace } from '../utils/unitUtils';
-import { formatDuration } from '../utils/geoUtils';
+import { formatDuration, selectSectorSize } from '../utils/geoUtils';
 
 interface Props {
-  onConfirm: (seconds: number, sectorSize: number, units: UnitSystem, date: string, stations: AidStation[]) => void;
+  onConfirm: (seconds: number, units: UnitSystem, date: string, stations: AidStation[]) => void;
   defaultDistanceKm: number;
   initialConfig?: RaceConfiguration;
   busy?: boolean;
@@ -19,7 +19,7 @@ const TimeSelection: React.FC<Props> = ({ onConfirm, defaultDistanceKm, initialC
   const [minutes, setMinutes] = useState(String(Math.floor(initialTime % 3600 / 60)));
   const [seconds, setSeconds] = useState(String(initialTime % 60));
   const [units, setUnits] = useState<UnitSystem>(initialConfig?.units ?? 'metric');
-  const [sectorSize, setSectorSize] = useState(initialConfig?.sectorSize ?? 500);
+  const sectorSize = selectSectorSize(defaultDistanceKm * 1000);
   const [date, setDate] = useState(initialConfig?.date ?? '');
   const [stations, setStations] = useState<AidStation[]>(initialConfig?.aidStations ?? []);
   const [distance, setDistance] = useState('');
@@ -29,7 +29,6 @@ const TimeSelection: React.FC<Props> = ({ onConfirm, defaultDistanceKm, initialC
   const stopped = stations.reduce((sum, station) => sum + station.penaltySeconds, 0);
   const displayDistance = defaultDistanceKm * (units === 'metric' ? 1 : KM_TO_MILES);
   const unit = units === 'metric' ? 'km' : 'mi';
-  const options = units === 'metric' ? [100, 250, 500, 1000, 2000, 5000] : [0.1, 0.25, 0.5, 1, 2, 3].map(value => value * 1000 / KM_TO_MILES);
 
   const changeUnits = (next: UnitSystem) => {
     if (next === units) return;
@@ -37,7 +36,6 @@ const TimeSelection: React.FC<Props> = ({ onConfirm, defaultDistanceKm, initialC
     setStations(stations.map(station => ({ ...station, distanceFromStart: station.distanceFromStart * factor })));
     if (distance) setDistance(String(Number(distance) * factor));
     setUnits(next);
-    setSectorSize(next === 'metric' ? 500 : 1000 / KM_TO_MILES);
   };
 
   const addStation = () => {
@@ -63,7 +61,7 @@ const TimeSelection: React.FC<Props> = ({ onConfirm, defaultDistanceKm, initialC
       return;
     }
     setValidation('');
-    onConfirm(total, sectorSize, units, date, stations);
+    onConfirm(total, units, date, stations);
   };
 
   const timeFields = [
@@ -116,10 +114,10 @@ const TimeSelection: React.FC<Props> = ({ onConfirm, defaultDistanceKm, initialC
               </li>)}
             </ul>
           </div>
-          <div><label className="field-label" htmlFor="sector-size">Sector length</label>
-            <select id="sector-size" value={sectorSize} onChange={event => setSectorSize(Number(event.target.value))}>
-              {options.map(value => <option key={value} value={value}>{units === 'metric' ? (value >= 1000 ? `${value / 1000} km` : `${value} m`) : `${Number((value * KM_TO_MILES / 1000).toFixed(2))} mi`}</option>)}
-            </select>
+          <div className="rounded-lg border border-slate-700 p-4 text-sm">
+            <h3 className="field-label">Automatic splits</h3>
+            <p className="text-slate-400">The app chooses round split lengths for your course: <strong className="text-white">{sectorSize < 1000 ? `${sectorSize} m` : `${sectorSize / 1000} km`}</strong> ({Math.ceil(defaultDistanceKm * 1000 / sectorSize)} splits).
+              {units === 'imperial' && ' Distances are displayed in miles.'}</p>
           </div>
         </fieldset>
         {(validation || error) && <p role="alert" className="error-message">{validation || error}</p>}

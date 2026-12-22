@@ -139,7 +139,16 @@ input:not([type="file"]):focus, select:focus { border-color: #9dc75c; outline: 2
 .speed-control select { width: auto; padding: 8px 29px 8px 10px; font-size: 12px; }
 .race-course-visual { position: relative; overflow: hidden; border: 1px solid #293a30; border-radius: 13px; background: radial-gradient(ellipse at center, #1d2b22, #111814 75%); }
 .race-course-svg { display: block; width: 100%; height: auto; min-height: 240px; }
-.runner-marker { transition: transform .12s linear; }
+.runner-leg { transform-origin: -2px -5px; }
+.runner-arm { transform-origin: 0 -14px; }
+.is-running .runner-leg-front, .is-running .runner-arm-back { animation: runner-stride .55s ease-in-out infinite alternate; }
+.is-running .runner-leg-back, .is-running .runner-arm-front { animation: runner-stride .55s ease-in-out infinite alternate-reverse; }
+@keyframes runner-stride { from { transform: rotate(-24deg); } to { transform: rotate(24deg); } }
+.simulation-completion { display: flex; flex-direction: column; grid-column: 1 / -1; gap: 7px; color: #91a096; font-size: 10px; padding-bottom: 18px; }
+.simulation-completion progress { width: 100%; height: 5px; accent-color: var(--accent); }
+.simulation-completion progress::-webkit-progress-bar { background: #344138; border-radius: 9px; }
+.simulation-completion progress::-webkit-progress-value { background: var(--accent); border-radius: 9px; }
+.simulation-completion progress::-moz-progress-bar { background: var(--accent); border-radius: 9px; }
 .course-distance-badge { position: absolute; right: 14px; bottom: 13px; display: flex; flex-direction: column; gap: 2px; padding: 9px 12px; border: 1px solid #38493a; border-radius: 10px; background: rgba(17, 24, 19, .9); }
 .course-distance-badge span, .runner-stat-highlight span { color: #8b998f; font-size: 10px; }
 .course-distance-badge strong { font-size: 18px; font-variant-numeric: tabular-nums; }
@@ -191,6 +200,7 @@ input:not([type="file"]):focus, select:focus { border-color: #9dc75c; outline: 2
   .runner-next { grid-column: 1 / -1; margin-top: 0; }
   .simulation-controls { grid-template-columns: 1fr; gap: 14px; }
   .simulation-heading { align-items: flex-start; flex-direction: column; }
+  .runner-figure { transform: scale(1.6); }
 }
 @media (max-width: 420px) {
   .summary-strip { gap: 9px; }

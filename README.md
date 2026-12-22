@@ -23,11 +23,17 @@ Si el puerto esta ocupado, Vite selecciona otro y lo muestra en la terminal.
 ## Uso
 
 1. Importa o arrastra un archivo `.gpx`, o selecciona uno de los 16 recorridos incluidos.
-2. Configura unidades, tiempo final, longitud de sector y paradas. La fecha es opcional.
+2. Configura unidades, tiempo final y paradas. La fecha es opcional.
+   La app elige automaticamente sectores redondos (500 m, 1 km, 2 km, 5 km,
+   10 km o mas), con un maximo de 30 parciales. El ultimo puede ser mas corto.
 3. En **Course**, revisa el perfil, el mapa y el analisis del recorrido.
 4. En **Splits**, consulta, ordena o simplifica la tabla; exportala a CSV o PNG.
 5. En **Strategy**, revisa ritmo, reparto de pendientes, variacion y tiempo ganado/perdido.
-6. En **Race simulation**, reproduce una proyeccion del ritmo con el avance y la velocidad ajustables. No es seguimiento GPS en vivo.
+6. En **Race simulation**, el corredor avanza continuamente sobre los puntos del GPX.
+   Puedes reproducir, pausar, reiniciar, buscar un instante o cambiar la velocidad
+   (1x es tiempo real; 60x reproduce un minuto de carrera por segundo).
+   Muestra elevacion, pendiente, ritmo local, media en movimiento, tiempo y distancia
+   restante. Respeta las paradas en su ubicacion real. No es seguimiento GPS en vivo.
 7. Usa **Edit plan** para recalcular sin importar de nuevo el GPX.
 8. Exporta **Plan file** para conservar el GPX original y los ajustes en un JSON portable.
    Puedes recuperarlo con **Open plan**.
@@ -37,6 +43,8 @@ calcular con el motor actual. **Forget saved plan** borra la copia del navegador
 **New race** inicia otro recorrido sin borrar esa copia. Si el almacenamiento
 esta lleno o deshabilitado, la app avisa y puedes exportar el JSON.
 El guardado local no sustituye una copia de seguridad.
+Al abrir planes antiguos, la longitud de sector se vuelve a elegir automaticamente
+segun la distancia, sin cambiar el objetivo ni las paradas.
 
 ## Que Calcula
 

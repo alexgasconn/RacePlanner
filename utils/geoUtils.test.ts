@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
-import { calculateRacePlan, formatDuration, generateSectors, parseGPXRaw } from './geoUtils';
+import { calculateRacePlan, formatDuration, generateSectors, parseGPXRaw, selectSectorSize } from './geoUtils';
 import { GPXPoint } from '../types';
 
 const route = (elevations = [0, 0, 0, 0]): GPXPoint[] => elevations.map((ele, index) => ({
@@ -28,6 +28,16 @@ describe('GPX validation', () => {
 });
 
 describe('sector and time conservation', () => {
+  it.each([
+    [300, 500], [5000, 500], [15000, 500], [15001, 1000],
+    [30000, 1000], [30001, 2000], [42195, 2000], [100000, 5000], [200000, 10000],
+  ])('automatically selects round splits for %s meters', (distance, expectedSize) => {
+    expect(selectSectorSize(distance)).toBe(expectedSize);
+    expect(Math.ceil(distance / selectSectorSize(distance))).toBeLessThanOrEqual(30);
+  });
+  it('rejects invalid distances for automatic splits', () => {
+    for (const distance of [0, -1, NaN, Infinity]) expect(() => selectSectorSize(distance)).toThrow();
+  });
   it('preserves distance, ascent and descent at interpolated boundaries', () => {
     const sectors = generateSectors(route([0, 10, 0, 20]), 75);
     expect(sectors.reduce((sum, sector) => sum + sector.endDist - sector.startDist, 0)).toBe(300);

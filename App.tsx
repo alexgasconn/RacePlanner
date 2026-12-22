@@ -3,7 +3,7 @@ import { Activity, ArrowLeft, ArrowRight, ChartNoAxesCombined, CloudSun, Downloa
 import FileUpload from './components/FileUpload';
 import TimeSelection from './components/TimeSelection';
 import RouteInsights from './components/RouteInsights';
-import { calculateRacePlan, formatDuration, generateSectors, parseGPXRaw } from './utils/geoUtils';
+import { calculateRacePlan, formatDuration, generateSectors, parseGPXRaw, selectSectorSize } from './utils/geoUtils';
 import { formatDistance, formatElevation, formatPace } from './utils/unitUtils';
 import { clearSavedRace, decodeSavedRace, downloadText, MAX_FILE_BYTES, readSavedRace, SavedRace, saveRace } from './utils/planStorage';
 import { fetchRaceWeather, getWeatherDescription } from './services/weatherService';
@@ -58,6 +58,7 @@ const App: React.FC = () => {
     const request = ++generation.current;
     setStatus(AnalysisStatus.ANALYZING); setError(''); setNotice('');
     try {
+      next = { ...next, sectorSize: selectSectorSize(base.stats.totalDistance) };
       const sectors = generateSectors(base.rawPoints, next.sectorSize);
       const plan = calculateRacePlan(sectors, next.totalSeconds, next.aidStations, next.units);
       const weather = next.date ? await fetchRaceWeather(base.rawPoints[0].lat, base.rawPoints[0].lon, next.date) : undefined;
@@ -99,8 +100,8 @@ const App: React.FC = () => {
     setData(null); setSource({ name: '', gpx: '' }); setConfig(undefined);
     setError(''); setNotice(''); setHoveredDist(null); setView('route'); setStatus(AnalysisStatus.IDLE);
   };
-  const confirm = (totalSeconds: number, sectorSize: number, units: UnitSystem, date: string, aidStations: AidStation[]) => {
-    if (data) void buildPlan(data, { totalSeconds, sectorSize, units, date, aidStations }, source);
+  const confirm = (totalSeconds: number, units: UnitSystem, date: string, aidStations: AidStation[]) => {
+    if (data) void buildPlan(data, { totalSeconds, sectorSize: selectSectorSize(data.stats.totalDistance), units, date, aidStations }, source);
   };
   const stopped = data?.plan?.reduce((sum, sector) => sum + (sector.stopDurationSeconds ?? 0), 0) ?? 0;
   const elapsedPace = data?.targetTimeSeconds ? data.targetTimeSeconds / (data.stats.totalDistance / 1000) : 0;
@@ -181,7 +182,7 @@ const App: React.FC = () => {
             <section className="dashboard-card min-w-0"><div className="panel-heading"><div><p className="eyebrow">PACE COMPARISON</p><h3>Variance from average · seconds/{data.units === 'metric' ? 'km' : 'mi'}</h3></div></div><div className="h-[340px]"><PaceVarianceChart sectors={data.plan} avgPaceSeconds={movingPace} units={data.units} /></div></section>
             <section className="dashboard-card min-w-0"><div className="panel-heading"><div><p className="eyebrow">TIME MANAGEMENT</p><h3>Time bank vs. even pace</h3></div></div><div className="h-[340px]"><TimeBankChart sectors={data.plan} avgPaceSeconds={elapsedPace} units={data.units} /></div></section>
           </div>}
-          {view === 'simulation' && <RaceSimulation points={data.rawPoints} sectors={data.plan} units={data.units} targetTimeSeconds={data.targetTimeSeconds ?? 0} />}
+          {view === 'simulation' && <RaceSimulation points={data.rawPoints} sectors={data.plan} units={data.units} aidStations={data.aidStations} targetTimeSeconds={data.targetTimeSeconds ?? 0} />}
           </div>
           </div>
           <footer className="border-t border-slate-700 mt-10 pt-5 text-xs text-slate-500 flex flex-wrap gap-x-6 gap-y-2"><span>{data.stats.pointCount.toLocaleString()} analysis points / {data.plan.length} sectors</span><span>Terrain-based estimate, not a performance prediction.</span></footer>

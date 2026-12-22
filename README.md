@@ -27,8 +27,9 @@ Si el puerto esta ocupado, Vite selecciona otro y lo muestra en la terminal.
 3. En **Course**, revisa el perfil, el mapa y el analisis del recorrido.
 4. En **Splits**, consulta, ordena o simplifica la tabla; exportala a CSV o PNG.
 5. En **Strategy**, revisa ritmo, reparto de pendientes, variacion y tiempo ganado/perdido.
-6. Usa **Edit plan** para recalcular sin importar de nuevo el GPX.
-7. Exporta **Plan file** para conservar el GPX original y los ajustes en un JSON portable.
+6. En **Race simulation**, reproduce una proyeccion del ritmo con el avance y la velocidad ajustables. No es seguimiento GPS en vivo.
+7. Usa **Edit plan** para recalcular sin importar de nuevo el GPX.
+8. Exporta **Plan file** para conservar el GPX original y los ajustes en un JSON portable.
    Puedes recuperarlo con **Open plan**.
 
 El ultimo plan se guarda en este navegador. **Resume last plan** lo vuelve a

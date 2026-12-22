@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { Activity, ArrowLeft, ArrowRight, CloudSun, Download, FolderOpen, Layers, Map as MapIcon, Mountain, RotateCcw, Settings2, Trash2 } from 'lucide-react';
+import { Activity, ArrowLeft, ArrowRight, ChartNoAxesCombined, CloudSun, Download, Flag, FolderOpen, Gauge, Layers, List, Map as MapIcon, Mountain, RotateCcw, Settings2, Trash2 } from 'lucide-react';
 import FileUpload from './components/FileUpload';
 import TimeSelection from './components/TimeSelection';
 import RouteInsights from './components/RouteInsights';
@@ -16,6 +16,7 @@ const PaceStrategyChart = lazy(() => import('./components/Charts').then(module =
 const GradientDistributionChart = lazy(() => import('./components/Charts').then(module => ({ default: module.GradientDistributionChart })));
 const PaceVarianceChart = lazy(() => import('./components/Charts').then(module => ({ default: module.PaceVarianceChart })));
 const TimeBankChart = lazy(() => import('./components/Charts').then(module => ({ default: module.TimeBankChart })));
+const RaceSimulation = lazy(() => import('./components/RaceSimulation'));
 
 const App: React.FC = () => {
   const [status, setStatus] = useState(AnalysisStatus.IDLE);
@@ -133,42 +134,56 @@ const App: React.FC = () => {
         {configuring && <TimeSelection defaultDistanceKm={data.stats.totalDistance / 1000} initialConfig={config} busy={busy} error={error} onConfirm={confirm}
           onBack={() => { setError(''); if (data.plan) setStatus(AnalysisStatus.COMPLETE); else reset(); }} />}
         {data?.plan && status === AnalysisStatus.COMPLETE && <Suspense fallback={<p role="status" className="py-10 text-slate-400">Loading workspace...</p>}><>
-          <div className="flex flex-wrap justify-between items-end gap-5 mb-6">
-            <div className="min-w-0"><p className="eyebrow mb-2">03 / Race workspace</p><h2 className="text-2xl font-semibold">{data.stats.name || source.name}</h2><p role="status" className="text-xs text-slate-400 mt-2">{notice}</p></div>
+          <div className="workspace-titlebar">
+            <div className="min-w-0"><p className="eyebrow mb-2">YOUR RACE WORKSPACE</p><h2 className="text-3xl font-semibold">{data.stats.name || source.name}</h2><p role="status" className="text-xs text-slate-400 mt-2">{notice}</p></div>
             <div className="flex gap-2"><button className="quiet-button" onClick={() => { setError(''); setStatus(AnalysisStatus.TIME_SELECTION); }}><Settings2 size={16} /> Edit plan</button>
               <button className="quiet-button" onClick={() => config && downloadText('race-plan.json', JSON.stringify({ version: 1, ...source, config }), 'application/json')}><Download size={16} /> Plan file</button></div>
           </div>
           <section aria-label="Race summary" className="summary-strip">
-            <div><p className="eyebrow">Distance</p><div className="summary-value">{formatDistance(data.stats.totalDistance, data.units)} <small>{data.units === 'metric' ? 'km' : 'mi'}</small></div></div>
-            <div><p className="eyebrow">Finish target</p><div className="summary-value">{formatDuration(data.targetTimeSeconds ?? 0)}</div><p className="text-xs text-slate-400 mt-2">{formatDuration(stopped)} stopped</p></div>
-            <div><p className="eyebrow">Ascent / descent</p><div className="summary-value text-orange-300">+{formatElevation(data.stats.totalElevationGain, data.units)} <small>{data.units === 'metric' ? 'm' : 'ft'}</small></div><p className="text-xs text-slate-400 mt-2">-{formatElevation(data.stats.totalElevationLoss, data.units)} {data.units === 'metric' ? 'm' : 'ft'}</p></div>
-            <div><p className="eyebrow">Moving pace</p><div className="summary-value text-emerald-300">{formatPace(movingPace, data.units)}</div><p className="text-xs text-slate-400 mt-2">Elapsed {formatPace(elapsedPace, data.units)}</p></div>
+            <div className="summary-card"><div className="summary-icon"><MapIcon size={18} /></div><p className="eyebrow">Distance</p><div className="summary-value">{formatDistance(data.stats.totalDistance, data.units)} <small>{data.units === 'metric' ? 'km' : 'mi'}</small></div><p className="summary-footnote">{data.plan.length} planned splits</p></div>
+            <div className="summary-card"><div className="summary-icon"><Flag size={18} /></div><p className="eyebrow">Finish target</p><div className="summary-value">{formatDuration(data.targetTimeSeconds ?? 0)}</div><p className="summary-footnote">{formatDuration(stopped)} planned at aid stations</p></div>
+            <div className="summary-card"><div className="summary-icon elevation-icon"><Mountain size={18} /></div><p className="eyebrow">Elevation gain</p><div className="summary-value text-orange-300">+{formatElevation(data.stats.totalElevationGain, data.units)} <small>{data.units === 'metric' ? 'm' : 'ft'}</small></div><p className="summary-footnote">Descent {formatElevation(data.stats.totalElevationLoss, data.units)} {data.units === 'metric' ? 'm' : 'ft'}</p></div>
+            <div className="summary-card"><div className="summary-icon pace-icon"><Gauge size={18} /></div><p className="eyebrow">Moving pace</p><div className="summary-value text-emerald-300">{formatPace(movingPace, data.units)}</div><p className="summary-footnote">Elapsed {formatPace(elapsedPace, data.units)}</p></div>
           </section>
           {data.raceDate && <div className="flex flex-wrap items-center gap-3 py-4 border-b border-slate-700 text-sm text-slate-300"><CloudSun size={18} /><span>{data.raceDate}</span>
             {data.weather ? <span>{getWeatherDescription(data.weather.conditionCode)} / {data.weather.temperatureMax} C / wind {data.weather.windSpeed} km/h / rain {data.weather.precipitationProb}%</span> : <span className="text-slate-400">Forecast unavailable for this date. Plan is unchanged.</span>}</div>}
-          <nav aria-label="Analysis views" className="segmented workspace-tabs">
-            {[['route', 'Course'], ['splits', 'Splits'], ['strategy', 'Strategy']].map(([value, label]) => <button key={value} type="button" aria-pressed={view === value} onClick={() => { setView(value); setHoveredDist(null); }}>{label}</button>)}
+          <div className="workspace-layout">
+          <nav aria-label="Analysis views" className="workspace-sidebar">
+            <p className="sidebar-label">WORKSPACE</p>
+            {[
+              { value: 'route', label: 'Course', icon: MapIcon, detail: 'Map & elevation' },
+              { value: 'splits', label: 'Splits', icon: List, detail: `${data.plan.length} segments` },
+              { value: 'strategy', label: 'Strategy', icon: ChartNoAxesCombined, detail: 'Pacing insights' },
+              { value: 'simulation', label: 'Race simulation', icon: Activity, detail: 'Preview your race' }
+            ].map(({ value, label, icon: Icon, detail }) => <button key={value} type="button" aria-label={label} aria-current={view === value ? 'page' : undefined} onClick={() => { setView(value); setHoveredDist(null); }}>
+              <Icon size={18} /><span><strong>{label}</strong><small>{detail}</small></span><ArrowRight size={14} className="sidebar-arrow" />
+            </button>)}
+            <div className="sidebar-tip"><span className="live-dot" /><span>Plan saved on this device</span></div>
           </nav>
+          <div className="workspace-content">
           {view === 'route' && <>
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-              <section className="min-w-0"><div className="flex flex-wrap justify-between items-center gap-3 mb-4"><h3 className="flex items-center gap-2 text-sm font-medium"><Mountain size={17} /> Elevation profile</h3>
+              <section className="min-w-0 dashboard-card"><div className="panel-heading"><div><p className="eyebrow">TERRAIN & ALTITUDE</p><h3 className="flex items-center gap-2 text-sm font-medium"><Mountain size={17} /> Elevation profile</h3></div>
                 <select aria-label="Profile smoothing" value={smoothing} onChange={event => setSmoothing(event.target.value as SmoothingLevel)} className="!w-auto !py-1 !text-xs"><option value="raw">Analysis heights</option><option value="soft">Light smoothing</option><option value="strong">Strong smoothing</option></select></div>
                 <div className="h-[380px] sm:h-[440px]"><ElevationProfile rawData={data.rawPoints} units={data.units} onHover={setHoveredDist} hoveredDist={hoveredDist} smoothing={smoothing} aidStations={data.aidStations} /></div>
               </section>
-              <section className="min-w-0"><div className="flex justify-between items-center gap-3 mb-4"><h3 className="flex items-center gap-2 text-sm font-medium"><MapIcon size={17} /> Course map</h3>
+              <section className="min-w-0 dashboard-card"><div className="panel-heading"><div><p className="eyebrow">ROUTE EXPLORER</p><h3 className="flex items-center gap-2 text-sm font-medium"><MapIcon size={17} /> Course map</h3></div>
                 <label className="flex items-center gap-2"><Layers size={15} /><select aria-label="Map overlay" value={mapMetric} onChange={event => setMapMetric(event.target.value as MapMetric)} className="!w-auto !py-1 !text-xs"><option value="gradient">Gradient</option><option value="pace">Moving pace</option><option value="bank">Time bank</option><option value="fatigue">Effort progress</option></select></label></div>
                 <div className="h-[380px] sm:h-[440px] overflow-hidden rounded-lg"><MapVisualizer sectors={data.plan} activeMetric={mapMetric} avgPaceSeconds={mapMetric === 'bank' ? elapsedPace : movingPace} units={data.units} hoveredDist={hoveredDist} onHover={setHoveredDist} aidStations={data.aidStations} /></div>
               </section>
             </div>
-            <div className="analysis-band mt-8"><RouteInsights stats={data.stats} sectors={data.plan} units={data.units} targetTimeSeconds={data.targetTimeSeconds ?? 0} aidStations={data.aidStations} /></div>
+            <div className="analysis-band mt-8 dashboard-card"><RouteInsights stats={data.stats} sectors={data.plan} units={data.units} targetTimeSeconds={data.targetTimeSeconds ?? 0} aidStations={data.aidStations} /></div>
           </>}
-          {view === 'splits' && <SectorList sectors={data.plan} units={data.units} />}
-          {view === 'strategy' && <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-            <section className="min-w-0"><h3 className="field-label">Moving pace by sector</h3><div className="h-[340px]"><PaceStrategyChart sectors={data.plan} units={data.units} /></div></section>
-            <section className="min-w-0"><h3 className="field-label">Gradient distribution / distance share</h3><div className="h-[340px]"><GradientDistributionChart rawData={data.rawPoints} units={data.units} /></div></section>
-            <section className="min-w-0"><h3 className="field-label">Pace difference / seconds per {data.units === 'metric' ? 'km' : 'mi'}</h3><div className="h-[340px]"><PaceVarianceChart sectors={data.plan} avgPaceSeconds={movingPace} units={data.units} /></div></section>
-            <section className="min-w-0"><h3 className="field-label">Time bank / seconds vs. even elapsed pace</h3><div className="h-[340px]"><TimeBankChart sectors={data.plan} avgPaceSeconds={elapsedPace} units={data.units} /></div></section>
+          {view === 'splits' && <section className="dashboard-card"><div className="panel-heading"><div><p className="eyebrow">YOUR PACING PLAN</p><h3>Split-by-split breakdown</h3></div><span className="panel-pill">{data.plan.length} splits</span></div><SectorList sectors={data.plan} units={data.units} /></section>}
+          {view === 'strategy' && <div className="strategy-grid">
+            <section className="dashboard-card min-w-0"><div className="panel-heading"><div><p className="eyebrow">PACE ALLOCATION</p><h3>Moving pace by sector</h3></div></div><div className="h-[340px]"><PaceStrategyChart sectors={data.plan} units={data.units} /></div></section>
+            <section className="dashboard-card min-w-0"><div className="panel-heading"><div><p className="eyebrow">TERRAIN BREAKDOWN</p><h3>Gradient distribution</h3></div></div><div className="h-[340px]"><GradientDistributionChart rawData={data.rawPoints} units={data.units} /></div></section>
+            <section className="dashboard-card min-w-0"><div className="panel-heading"><div><p className="eyebrow">PACE COMPARISON</p><h3>Variance from average · seconds/{data.units === 'metric' ? 'km' : 'mi'}</h3></div></div><div className="h-[340px]"><PaceVarianceChart sectors={data.plan} avgPaceSeconds={movingPace} units={data.units} /></div></section>
+            <section className="dashboard-card min-w-0"><div className="panel-heading"><div><p className="eyebrow">TIME MANAGEMENT</p><h3>Time bank vs. even pace</h3></div></div><div className="h-[340px]"><TimeBankChart sectors={data.plan} avgPaceSeconds={elapsedPace} units={data.units} /></div></section>
           </div>}
+          {view === 'simulation' && <RaceSimulation points={data.rawPoints} sectors={data.plan} units={data.units} targetTimeSeconds={data.targetTimeSeconds ?? 0} />}
+          </div>
+          </div>
           <footer className="border-t border-slate-700 mt-10 pt-5 text-xs text-slate-500 flex flex-wrap gap-x-6 gap-y-2"><span>{data.stats.pointCount.toLocaleString()} analysis points / {data.plan.length} sectors</span><span>Terrain-based estimate, not a performance prediction.</span></footer>
         </></Suspense>}
       </main>

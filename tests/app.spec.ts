@@ -32,6 +32,15 @@ test('plan, explore, edit, export and resume a race', async ({ page }, info) => 
   await page.screenshot({ path: info.outputPath('course.png'), fullPage: true });
   await page.getByLabel('Map overlay').selectOption('pace');
   await page.getByLabel('Profile smoothing').selectOption('soft');
+  await page.getByRole('button', { name: 'Race simulation', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Race simulation' })).toBeVisible();
+  await expect(page.getByRole('img', { name: /Runner at 0\.00 km on the course/ })).toBeVisible();
+  await page.getByLabel('Playback speed').selectOption('300');
+  await page.getByRole('button', { name: 'Play simulation' }).click();
+  const progress = page.getByLabel('Simulation progress');
+  await expect(progress).not.toHaveValue('0', { timeout: 3000 });
+  await page.getByRole('button', { name: 'Pause simulation' }).click();
+  await page.getByRole('button', { name: 'Restart simulation' }).click();
   await page.getByRole('button', { name: 'Strategy', exact: true }).click();
   await expect(page.locator('.recharts-wrapper')).toHaveCount(4);
   await page.evaluate(() => window.scrollTo(0, 0));
